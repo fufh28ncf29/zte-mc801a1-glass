@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ZTE Glass · iPhone / iPhone Duo / iPad mini 8 液态玻璃交互预览</title>
+<style>
+  :root {
+    --bg: #050914;
+    --glass-top: rgba(255, 255, 255, 0.16);
+    --glass-bot: rgba(255, 255, 255, 0.05);
+    --rim-top: rgba(255, 255, 255, 0.42);
+    --rim-bot: rgba(255, 255, 255, 0.10);
+    --text: #f5f8ff;
+    --sub: rgba(221, 232, 255, 0.72);
+    --mute: rgba(180, 200, 235, 0.48);
+    --blue: #38a1ff;
+    --cyan: #4be8ff;
+    --mint: #34e89e;
+    --amber: #ffc145;
+    --coral: #ff5e7e;
+    --violet: #a27bff;
+    --input: rgba(255, 255, 255, 0.09);
+    --shadow: 0 22px 48px rgba(0, 0, 0, 0.46);
+  }
+  body.light {
+    --bg: #e7f0fb;
+    --glass-top: rgba(255, 255, 255, 0.74);
+    --glass-bot: rgba(255, 255, 255, 0.42);
+    --rim-top: rgba(255, 255, 255, 0.96);
+    --rim-bot: rgba(255, 255, 255, 0.36);
+    --text: #0f172a;
+    --sub: rgba(30, 46, 74, 0.72);
+    --mute: rgba(59, 78, 112, 0.56);
+    --blue: #007aff;
+    --cyan: #009fc2;
+    --mint: #10b981;
+    --amber: #d97706;
+    --coral: #e11d48;
+    --violet: #7c3aed;
+    --input: rgba(255, 255, 255, 0.62);
+    --shadow: 0 18px 36px rgba(15, 42, 84, 0.14);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 20% 20%, #0d264d, #050914 65%);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    color: var(--text); padding: 14px; gap: 12px;
+  }
+  body.light { background: radial-gradient(circle at 20% 20%, #d4e8ff, #edf3fc 65%); }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+    padding: 8px 14px; border-radius: 24px;
+    background: linear-gradient(145deg, var(--glass-top), var(--glass-bot));
+    backdrop-filter: blur(22px); border: 1px solid var(--rim-top);
+  }
+  .mode-btn {
+    border: 1px solid rgba(255,255,255,0.22); background: var(--input); color: var(--text);
+    border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .mode-btn.active {
+    background: linear-gradient(135deg, var(--blue), var(--cyan)); color: #fff; border-color: rgba(255,255,255,0.6);
+  }
+
+  .device-frame {
+    position: relative; border-radius: 44px; overflow: hidden; background: var(--bg);
+    box-shadow: 0 36px 90px rgba(0,0,0,0.6), inset 0 0 0 2px rgba(255,255,255,0.22);
+    display: flex; transition: width 0.35s cubic-bezier(.2,.8,.2,1), height 0.35s cubic-bezier(.2,.8,.2,1), border-radius 0.35s;
+  }
+  .device-frame.iphone { width: 402px; height: 830px; max-width: 96vw; flex-direction: column; }
+  .device-frame.duo { width: 780px; height: 740px; max-width: 96vw; border-radius: 36px; flex-direction: row; }
+  .device-frame.ipad { width: 1080px; height: 744px; max-width: 96vw; border-radius: 32px; flex-direction: row; }
+
+  .hinge-seam {
+    display: none; position: absolute; top: 0; bottom: 0; left: calc(50% + 36px); width: 2px; z-index: 6;
+    background: linear-gradient(180deg, transparent, rgba(255,255,255,0.22), transparent);
+    pointer-events: none;
+  }
+  .device-frame.duo .hinge-seam { display: block; }
+
+  .aurora { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(66px); opacity: 0.78; animation: drift 16s ease-in-out infinite alternate; }
+  .b1 { width: 360px; height: 360px; top: -60px; left: -60px; background: #124894; }
+  .b2 { width: 320px; height: 320px; top: 180px; right: -80px; background: #106a8a; animation-delay: -4s; }
+  .b3 { width: 360px; height: 360px; bottom: 60px; left: 20%; background: #3b2082; animation-delay: -8s; }
+  .b4 { width: 280px; height: 280px; bottom: -40px; right: -40px; background: #0e6362; animation-delay: -11s; }
+  body.light .b1 { background: #8cc9ff; opacity: 0.7; }
+  body.light .b2 { background: #b9aaff; opacity: 0.65; }
+  body.light .b3 { background: #96f0e3; opacity: 0.65; }
+  body.light .b4 { background: #f8c6ea; opacity: 0.65; }
+  @keyframes drift { 0% { transform: translate(0,0) scale(1); } 100% { transform: translate(32px,28px) scale(1.14); } }
+
+  /* Side Rail / Sidebar for iPhone Duo & iPad mini 8 */
+  .side-nav {
+    display: none; position: relative; z-index: 4; margin: 12px 6px 12px 12px;
+    border-radius: 30px; padding: 14px 10px; flex-direction: column; gap: 6px;
+    background: linear-gradient(145deg, var(--glass-top), var(--glass-bot));
+    backdrop-filter: blur(28px) saturate(190%);
+    border: 1px solid var(--rim-bot); box-shadow: var(--shadow), inset 0 1px 0 var(--rim-top);
+  }
+  .device-frame.duo .side-nav { display: flex; width: 74px; align-items: center; }
+  .device-frame.ipad .side-nav { display: flex; width: 218px; align-items: stretch; }
+
+  .side-btn {
+    border: 1px solid transparent; background: transparent; color: var(--sub);
+    border-radius: 18px; padding: 10px; cursor: pointer; font-weight: 600; font-size: 13px;
+    display: flex; align-items: center; gap: 10px; transition: all 0.2s;
+  }
+  .device-frame.duo .side-btn { flex-direction: column; gap: 3px; font-size: 10px; padding: 9px 4px; width: 54px; }
+  .side-btn.active {
+    color: var(--text); border-color: rgba(255,255,255,0.4);
+    background: linear-gradient(145deg, rgba(56,161,255,0.38), rgba(75,232,255,0.16));
+  }
+
+  .main-col { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .dynamic-island {
+    width: 138px; height: 28px; margin: 10px auto 4px; border-radius: 18px; background: rgba(0,0,0,0.88);
+    display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 10px; color: #4be8ff; font-weight: 700;
+  }
+  .device-frame.ipad .dynamic-island { display: none; }
+  .dot-live { width: 7px; height: 7px; border-radius: 50%; background: #34e89e; box-shadow: 0 0 8px #34e89e; }
+
+  .scroll-view { flex: 1; overflow-y: auto; padding: 10px 16px 104px; scrollbar-width: none; }
+  .device-frame.duo .scroll-view, .device-frame.ipad .scroll-view { padding: 16px 20px 26px; }
+  .scroll-view::-webkit-scrollbar { display: none; }
+
+  .dual-pane { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  .device-frame.duo .dual-pane { grid-template-columns: 1fr 1fr; gap: 24px; }
+  .device-frame.ipad .dual-pane { grid-template-columns: 1fr 1fr; gap: 18px; }
+
+  .glass {
+    background: linear-gradient(145deg, var(--glass-top), var(--glass-bot));
+    backdrop-filter: blur(26px) saturate(185%); -webkit-backdrop-filter: blur(26px) saturate(185%);
+    border-radius: 26px; padding: 16px; margin-bottom: 13px;
+    border: 1px solid var(--rim-bot);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--rim-top), inset 1px 0 0 rgba(255,255,255,0.22);
+  }
+  .glass.tint-blue { background: linear-gradient(145deg, rgba(56,161,255,0.24), var(--glass-bot)); }
+  .glass.tint-mint { background: linear-gradient(145deg, rgba(52,232,158,0.20), var(--glass-bot)); }
+  .glass.tint-cyan { background: linear-gradient(145deg, rgba(75,232,255,0.20), var(--glass-bot)); }
+  .glass.tint-violet { background: linear-gradient(145deg, rgba(162,123,255,0.20), var(--glass-bot)); }
+
+  .title { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; margin: 0; }
+  .subtitle { font-size: 11.5px; color: var(--sub); margin-top: 2px; }
+  .badge { display: inline-flex; padding: 3px 9px; border-radius: 12px; font-size: 10.5px; font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--blue), var(--cyan)); }
+  .badge.mint { background: rgba(52,232,158,0.22); color: var(--mint); border: 1px solid rgba(52,232,158,0.45); }
+  .badge.cyan { background: rgba(75,232,255,0.20); color: var(--cyan); border: 1px solid rgba(75,232,255,0.42); }
+  .sec-title { font-size: 15px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .info-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 12.5px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .info-row:last-child { border-bottom: none; }
+  .info-row span:first-child { color: var(--sub); }
+  .info-row span:last-child { font-weight: 600; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+  .chip {
+    padding: 7px 12px; border-radius: 14px; font-size: 12px; font-weight: 600; cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.24); background: var(--input); color: var(--text);
+  }
+  .chip.active { background: linear-gradient(135deg, var(--blue), var(--cyan)); color: #fff; border-color: rgba(255,255,255,0.6); }
+
+  .bar-chart { display: flex; align-items: flex-end; height: 150px; gap: 6px; margin-top: 12px; }
+  .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; cursor: pointer; }
+  .bar-pill {
+    width: 100%; max-width: 20px; border-radius: 10px; overflow: hidden;
+    background: linear-gradient(180deg, var(--cyan), var(--blue));
+    border: 1px solid rgba(255,255,255,0.3); transition: all 0.25s; display: flex; flex-direction: column;
+  }
+  .bar-col.active .bar-pill { box-shadow: 0 0 14px rgba(75,232,255,0.55); border-color: #fff; }
+  .bar-tx { width: 100%; background: var(--violet); }
+  .bar-lbl { font-size: 9.5px; color: var(--mute); margin-top: 5px; }
+  .bar-col.active .bar-lbl { color: var(--text); font-weight: 700; }
+
+  .tab-bar {
+    position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 10;
+    border-radius: 30px; padding: 5px; display: flex; gap: 2px;
+    background: linear-gradient(145deg, var(--glass-top), var(--glass-bot));
+    backdrop-filter: blur(32px) saturate(200%); border: 1px solid var(--rim-bot);
+    box-shadow: 0 16px 38px rgba(0,0,0,0.42), inset 0 1px 0 var(--rim-top);
+  }
+  .device-frame.duo .tab-bar, .device-frame.ipad .tab-bar { display: none; }
+  .tab-item {
+    flex: 1; border: none; background: transparent; color: var(--sub); border-radius: 24px;
+    padding: 7px 2px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    font-size: 10px; font-weight: 600;
+  }
+  .tab-item.active {
+    color: var(--text); background: linear-gradient(145deg, rgba(56,161,255,0.36), rgba(75,232,255,0.16));
+  }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+  .toast {
+    position: absolute; top: 44px; left: 50%; transform: translateX(-50%); z-index: 30;
+    padding: 10px 18px; border-radius: 18px; font-size: 12.5px; font-weight: 600;
+    background: rgba(16,28,48,0.92); color: #fff; border: 1px solid rgba(255,255,255,0.3);
+    opacity: 0; pointer-events: none; transition: opacity 0.25s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button class="mode-btn" onclick="setDevice('iphone',this)">📱 iPhone</button>
+  <button class="mode-btn active" onclick="setDevice('duo',this)">📖 iPhone Duo 展开态 (防折痕双栏)</button>
+  <button class="mode-btn" onclick="setDevice('ipad',this)">💻 iPad mini 8 横屏 (侧边液态玻璃栏)</button>
+  <button class="mode-btn" onclick="document.body.classList.toggle('light')">◐ 浅色/深色玻璃</button>
+</div>
+
+<div id="frame" class="device-frame duo">
+  <div class="aurora">
+    <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+  </div>
+  <div class="hinge-seam"></div>
+  <div id="toast" class="toast"></div>
+
+  <!-- iPhone Duo Compact Rail / iPad mini 8 Expanded Sidebar -->
+  <aside class="side-nav" id="sideNav">
+    <div style="font-weight:800;font-size:14px;padding:4px 8px 10px;color:var(--cyan);">ZTE Glass</div>
+    <button class="side-btn active" onclick="switchTab(0)"><span>◎</span><span>总览</span></button>
+    <button class="side-btn" onclick="switchTab(1)"><span>📊</span><span>实时与历史流量</span></button>
+    <button class="side-btn" onclick="switchTab(2)"><span>∿</span><span>射频 / j0sp0r</span></button>
+    <button class="side-btn" onclick="switchTab(3)"><span>✉</span><span>短信桥接</span></button>
+    <button class="side-btn" onclick="switchTab(4)"><span>⌁</span><span>Wi-Fi 与终端</span></button>
+    <button class="side-btn" onclick="switchTab(5)"><span>⚙</span><span>路由与系统</span></button>
+  </aside>
+
+  <div class="main-col">
+    <div class="dynamic-island"><span class="dot-live"></span> 5G SA · 192.168.100.1</div>
+    <div class="scroll-view">
+      <!-- TAB 0: DASHBOARD -->
+      <div id="pane-0" class="tab-pane active">
+        <div style="margin-bottom:12px;">
+          <h1 class="title">ZTE MC801A1 <span class="badge">5G SA</span></h1>
+          <div class="subtitle">192.168.100.1 · BD_FLYMODEMMC801A1V1.0.0B06 · 自适应双栏防折痕布局</div>
+        </div>
+        <div class="dual-pane">
+          <div>
+            <div class="glass tint-blue">
+              <div class="sec-title"><span>中国电信 5G · n78 (100MHz)</span><span class="badge mint">已连接</span></div>
+              <div style="display:flex;gap:16px;margin:10px 0;">
+                <div style="flex:1;"><div class="subtitle">↓ 实时下行</div><div id="dl0" style="font-size:22px;font-weight:800;color:var(--cyan);">286.4 Mbps</div></div>
+                <div style="flex:1;"><div class="subtitle">↑ 实时上行</div><div id="ul0" style="font-size:22px;font-weight:800;color:var(--violet);">52.8 Mbps</div></div>
+              </div>
+              <canvas id="spark0" width="320" height="72" style="width:100%;height:72px;"></canvas>
+            </div>
+            <div class="glass">
+              <div class="sec-title"><span>信号质量评估</span><span class="badge mint">极佳</span></div>
+              <div class="info-row"><span>5G RSRP / SINR</span><span>-78 dBm / 23.1 dB</span></div>
+              <div class="info-row"><span>载波聚合</span><span>n78 + B3 + B1 (3 载波)</span></div>
+              <div class="info-row"><span>DNS 模式</span><span>223.5.5.5 / 1.1.1.1 (手动)</span></div>
+            </div>
+          </div>
+          <div>
+            <div class="glass">
+              <div class="sec-title"><span>本月流量概览</span><span class="subtitle">96.56 / 500 GB</span></div>
+              <div class="info-row"><span>本次会话</span><span>↓ 14.8 GB · ↑ 2.18 GB</span></div>
+              <div class="info-row"><span>在线终端</span><span>6 台设备 (Wi-Fi 6 + 2.5G)</span></div>
+              <div class="info-row"><span>WAN IPv4</span><span>10.168.42.19</span></div>
+              <div class="info-row"><span>WAN IPv6</span><span>240e:390:6c2::8b2</span></div>
+            </div>
+            <div class="glass">
+              <div class="sec-title"><span>硬件温控与快捷操作</span></div>
+              <div class="info-row"><span>4G 基带 / 5G 模组 / Wi-Fi 6</span><span>43°C / 47°C / 41°C</span></div>
+              <div class="chips">
+                <div class="chip" onclick="toast('已切换夜间熄灯 (SET_DEVICE_LED)')">🌙 夜间熄灯</div>
+                <div class="chip" onclick="toast('已切换外置天线 (WAN_ANT_SWITCH_SET)')">📡 外置天线</div>
+                <div class="chip" onclick="toast('已发送 REBOOT_DEVICE')">⟳ 重启</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1: REALTIME & HISTORICAL TRAFFIC ANALYTICS -->
+      <div id="pane-1" class="tab-pane">
+        <div style="margin-bottom:12px;">
+          <h1 class="title">实时与历史流量统计</h1>
+          <div class="subtitle">3 秒实时速率波形 · 今日 24h / 近 7 天 / 近 30 天历史消耗 · 月底预测</div>
+        </div>
+        <div class="dual-pane">
+          <div>
+            <div class="glass tint-cyan">
+              <div class="sec-title"><span>实时速率波形</span><span class="badge mint">LIVE 3s</span></div>
+              <div style="display:flex;gap:14px;margin-bottom:10px;">
+                <div style="flex:1;"><div class="subtitle">实时下行</div><div id="dl1" style="font-size:21px;font-weight:800;color:var(--cyan);">286.4 Mbps</div><div class="subtitle">峰值 348.2 Mbps</div></div>
+                <div style="flex:1;"><div class="subtitle">实时上行</div><div id="ul1" style="font-size:21px;font-weight:800;color:var(--violet);">52.8 Mbps</div><div class="subtitle">峰值 64.9 Mbps</div></div>
+              </div>
+              <canvas id="spark1" width="320" height="92" style="width:100%;height:92px;"></canvas>
+            </div>
+            <div class="glass">
+              <div class="sec-title"><span>本月消耗与月底预测</span><span class="badge cyan">19.3%</span></div>
+              <div class="info-row"><span>本月累计消耗</span><span>96.56 GB (↓84.62 / ↑11.94)</span></div>
+              <div class="info-row"><span>日均消耗速率</span><span>4.20 GB / 天</span></div>
+              <div class="info-row"><span>预计月底总消耗</span><span style="color:var(--mint);">125.9 GB (充裕)</span></div>
+            </div>
+          </div>
+          <div>
+            <div class="glass tint-violet">
+              <div class="sec-title"><span>历史消耗柱状统计</span><span id="barDetail" class="badge cyan">点击柱体查看</span></div>
+              <div class="chips" style="margin-top:0;">
+                <div class="chip active" onclick="renderBars('24h',this)">今日 24h</div>
+                <div class="chip" onclick="renderBars('7d',this)">近 7 天</div>
+                <div class="chip" onclick="renderBars('30d',this)">近 30 天</div>
+              </div>
+              <div id="barChart" class="bar-chart"></div>
+              <div class="info-row" style="margin-top:10px;"><span>● 青色下行 RX / ● 紫色上行 TX</span><span id="barSum">区间合计 31.4 GB</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: RF LAB -->
+      <div id="pane-2" class="tab-pane">
+        <div style="margin-bottom:12px;"><h1 class="title">射频与 j0sp0r 高级实验室</h1><div class="subtitle">锁频 · 锁小区 · 安全自定义 DNS (APN_PROC_EX)</div></div>
+        <div class="dual-pane">
+          <div>
+            <div class="glass tint-cyan">
+              <div class="sec-title"><span>5G NR / LTE 遥测</span><span class="badge cyan">gNodeB 243730</span></div>
+              <div class="info-row"><span>5G NR 频段 / PCI</span><span>n78 · PCI 512 · ARFCN 633984</span></div>
+              <div class="info-row"><span>LTE 主载波 / CA</span><span>B3(20M) + B1(20M) + B41</span></div>
+            </div>
+            <div class="glass tint-mint">
+              <div class="sec-title"><span>安全自定义 DNS</span><span class="badge mint">保留 IPv4v6</span></div>
+              <div class="chips">
+                <div class="chip active" onclick="toast('已应用 AliDNS 223.5.5.5')">AliDNS</div>
+                <div class="chip" onclick="toast('已应用 Cloudflare 1.1.1.1')">Cloudflare</div>
+                <div class="chip" onclick="toast('已应用 AdGuard DNS')">AdGuard</div>
+                <div class="chip" onclick="toast('已恢复运营商自动 DNS')">自动 DNS</div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="glass">
+              <div class="sec-title"><span>5G NR & 4G LTE 锁频段</span></div>
+              <div class="chips">
+                <div class="chip active" onclick="this.classList.toggle('active')">n28</div>
+                <div class="chip active" onclick="this.classList.toggle('active')">n78</div>
+                <div class="chip" onclick="this.classList.toggle('active')">n41</div>
+                <div class="chip" onclick="this.classList.toggle('active')">n79</div>
+                <div class="chip active" onclick="this.classList.toggle('active')">B1</div>
+                <div class="chip active" onclick="this.classList.toggle('active')">B3</div>
+                <div class="chip active" onclick="this.classList.toggle('active')">B7</div>
+                <div class="chip active" onclick="this.classList.toggle('active')">B20</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: SMS & BRIDGE -->
+      <div id="pane-3" class="tab-pane">
+        <div style="margin-bottom:12px;"><h1 class="title">短信与 Webhook 桥接</h1><div class="subtitle">iPhone Duo / iPad mini 8 左栏收件箱 · 右栏转发控制台</div></div>
+        <div class="dual-pane">
+          <div>
+            <div class="glass tint-cyan">
+              <div class="sec-title"><span>● 10001</span><span class="subtitle">今天 00:04</span></div>
+              <div style="font-size:13px;line-height:1.5;">【中国电信】您本月5G畅享套餐已用 84.62GB，剩余 415.38GB，当前处于 5G SA 区域。</div>
+            </div>
+            <div class="glass">
+              <div class="sec-title"><span>106819204412</span><span class="subtitle">昨天 22:41</span></div>
+              <div style="font-size:13px;line-height:1.5;">【Apple】您的验证码为 582914，10分钟内有效。</div>
+            </div>
+          </div>
+          <div>
+            <div class="glass tint-mint">
+              <div class="sec-title"><span>原生短信转发引擎</span><span class="badge mint">替代 Docker</span></div>
+              <div class="info-row"><span>Bark (iOS 强提醒)</span><span>已启用</span></div>
+              <div class="info-row"><span>Telegram Bot</span><span>已启用</span></div>
+              <div class="info-row"><span>飞书 / 钉钉 / 企业微信</span><span>支持关键词过滤</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: WI-FI -->
+      <div id="pane-4" class="tab-pane">
+        <div style="margin-bottom:12px;"><h1 class="title">Wi-Fi 6 与在线终端</h1></div>
+        <div class="dual-pane">
+          <div class="glass tint-cyan">
+            <div class="sec-title"><span>5GHz & 2.4GHz Wi-Fi 6</span><span class="badge cyan">802.11ax</span></div>
+            <div class="info-row"><span>5GHz SSID</span><span>ZTE-MC801A1-5G (CH 149)</span></div>
+            <div class="info-row"><span>2.4GHz SSID</span><span>ZTE-MC801A1-2.4G (CH 6)</span></div>
+          </div>
+          <div class="glass">
+            <div class="sec-title"><span>在线终端 (6)</span></div>
+            <div class="info-row"><span>iPhone Duo</span><span>192.168.100.102</span></div>
+            <div class="info-row"><span>iPad mini 8</span><span>192.168.100.105</span></div>
+            <div class="info-row"><span>HomeLab-NAS</span><span>192.168.100.112</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: SYSTEM -->
+      <div id="pane-5" class="tab-pane">
+        <div style="margin-bottom:12px;"><h1 class="title">路由与系统管理</h1></div>
+        <div class="dual-pane">
+          <div class="glass">
+            <div class="sec-title"><span>工作模式 / LAN / 防火墙</span></div>
+            <div class="info-row"><span>工作模式</span><span>5G/4G 路由模式 (PPP)</span></div>
+            <div class="info-row"><span>NAT / UPnP</span><span>FullCone NAT · UPnP 开</span></div>
+            <div class="info-row"><span>MTU / TCP MSS</span><span>1500 / 1460</span></div>
+          </div>
+          <div class="glass">
+            <div class="sec-title"><span>VPN 与硬件信息</span></div>
+            <div class="info-row"><span>VPN 客户端</span><span>L2TP / PPTP / GRE / IPSec</span></div>
+            <div class="info-row"><span>固件版本</span><span>BD_FLYMODEMMC801A1V1.0.0B06</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="tab-bar" id="bottomNav">
+      <button class="tab-item active" onclick="switchTab(0)"><span>◎</span>总览</button>
+      <button class="tab-item" onclick="switchTab(1)"><span>📊</span>流量</button>
+      <button class="tab-item" onclick="switchTab(2)"><span>∿</span>射频</button>
+      <button class="tab-item" onclick="switchTab(3)"><span>✉</span>短信</button>
+      <button class="tab-item" onclick="switchTab(4)"><span>⌁</span>Wi-Fi</button>
+      <button class="tab-item" onclick="switchTab(5)"><span>⚙</span>系统</button>
+    </nav>
+  </div>
+</div>
+
+<script>
+  function setDevice(mode, btn) {
+    document.getElementById('frame').className = 'device-frame ' + mode;
+    document.querySelectorAll('.toolbar .mode-btn').forEach((b, i) => { if (i < 3) b.classList.remove('active'); });
+    btn.classList.add('active');
+  }
+  function switchTab(idx) {
+    document.querySelectorAll('.tab-pane').forEach((p, i) => p.classList.toggle('active', i === idx));
+    document.querySelectorAll('#sideNav .side-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+    document.querySelectorAll('#bottomNav .tab-item').forEach((b, i) => b.classList.toggle('active', i === idx));
+  }
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  const datasets = {
+    '24h': Array.from({length: 12}, (_, i) => ({ l: `${(i*2).toString().padStart(2,'0')}时`, rx: +(0.3 + Math.random()*1.8).toFixed(2), tx: +(0.08 + Math.random()*0.35).toFixed(2) })),
+    '7d': ['12/17','12/18','12/19','12/20','12/21','12/22','今天'].map(l => ({ l, rx: +(2.1 + Math.random()*4.2).toFixed(2), tx: +(0.35 + Math.random()*0.8).toFixed(2) })),
+    '30d': Array.from({length: 15}, (_, i) => ({ l: `${i*2+1}日`, rx: +(2.4 + Math.random()*5.1).toFixed(2), tx: +(0.4 + Math.random()*1.1).toFixed(2) })),
+  };
+  function renderBars(mode, chip) {
+    if (chip) {
+      chip.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+    }
+    const arr = datasets[mode];
+    const maxV = Math.max(...arr.map(x => x.rx + x.tx));
+    const sum = arr.reduce((a, b) => a + b.rx + b.tx, 0);
+    document.getElementById('barSum').textContent = `区间合计 ${sum.toFixed(2)} GB`;
+    const box = document.getElementById('barChart');
+    box.innerHTML = '';
+    arr.forEach((d, idx) => {
+      const tot = d.rx + d.tx;
+      const pct = Math.max(12, Math.round((tot / maxV) * 100));
+      const txPct = Math.round((d.tx / tot) * 100);
+      const col = document.createElement('div');
+      col.className = 'bar-col' + (idx === arr.length - 1 ? ' active' : '');
+      col.innerHTML = `<div class="bar-pill" style="height:${pct}%"><div class="bar-tx" style="height:${txPct}%"></div></div><div class="bar-lbl">${d.l}</div>`;
+      col.onclick = () => {
+        box.querySelectorAll('.bar-col').forEach(c => c.classList.remove('active'));
+        col.classList.add('active');
+        document.getElementById('barDetail').textContent = `${d.l}: ↓${d.rx}G ↑${d.tx}G`;
+      };
+      box.appendChild(col);
+    });
+    const last = arr[arr.length - 1];
+    document.getElementById('barDetail').textContent = `${last.l}: ↓${last.rx}G ↑${last.tx}G`;
+  }
+  renderBars('24h');
+
+  const dl = Array.from({length: 26}, () => 180 + Math.random()*150);
+  const ul = Array.from({length: 26}, () => 35 + Math.random()*28);
+  function drawSpark(id) {
+    const cvs = document.getElementById(id);
+    if (!cvs) return;
+    const ctx = cvs.getContext('2d'), w = cvs.width, h = cvs.height;
+    ctx.clearRect(0, 0, w, h);
+    const maxV = Math.max(...dl, 100);
+    const plot = (arr, stroke, fill) => {
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / (arr.length - 1)) * w;
+        const y = h - 6 - (v / maxV) * (h - 14);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = stroke; ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, fill); g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g; ctx.fill();
+    };
+    plot(ul, '#a27bff', 'rgba(162,123,255,0.22)');
+    plot(dl, '#4be8ff', 'rgba(75,232,255,0.28)');
+  }
+  function tick() {
+    dl.shift(); dl.push(190 + Math.random()*160);
+    ul.shift(); ul.push(38 + Math.random()*28);
+    const ds = dl[dl.length-1].toFixed(1) + ' Mbps';
+    const us = ul[ul.length-1].toFixed(1) + ' Mbps';
+    document.getElementById('dl0').textContent = ds;
+    document.getElementById('ul0').textContent = us;
+    document.getElementById('dl1').textContent = ds;
+    document.getElementById('ul1').textContent = us;
+    drawSpark('spark0'); drawSpark('spark1');
+  }
+  tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
