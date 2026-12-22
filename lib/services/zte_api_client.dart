@@ -3,11 +3,13 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import '../models/router_models.dart';
+import 'cpe_client.dart';
 
 /// Native Dart HTTP client for ZTE MC801A1 (firmware BD_FLYMODEMMC801A1V1.0.0B06+)
 /// Implements exact SHA-256 challenge login, MD5 AD write tokens, UCS-2 SMS codec,
 /// complete MC801A1 goform APIs, and j0sp0r/ZTE-MC801-change-DNS advanced controls.
-class ZteApiClient {
+class ZteApiClient implements CpeClient {
+  @override
   RouterProfile profile;
   final http.Client _http = http.Client();
 
@@ -28,6 +30,14 @@ class ZteApiClient {
   bool _demoLedNight = false;
   bool _demoAntExt = false;
   bool _demoThermal = true;
+  final List<DhcpStaticLease> _demoStaticLeases = [
+    const DhcpStaticLease(
+      id: '0',
+      hostname: 'HomeLab-NAS',
+      mac: '74:4D:28:11:CC:51',
+      ip: '192.168.100.112',
+    ),
+  ];
   final List<SmsMessageItem> _demoSms = [
     const SmsMessageItem(
       id: '104',
@@ -60,8 +70,16 @@ class ZteApiClient {
   ];
 
   ZteApiClient({RouterProfile? profile})
-      : profile = profile ?? const RouterProfile();
+      : profile = profile ??
+            const RouterProfile(
+              id: 'zte-mc801a1',
+              name: '中兴 MC801A1 5G CPE',
+              vendor: CpeVendor.zteMc801a1,
+              host: '192.168.100.1',
+              password: 'admin',
+            );
 
+  @override
   bool get isLoggedIn => profile.demoMode ? true : _loggedIn;
 
   Map<String, String> get _headers => {
@@ -266,7 +284,7 @@ class ZteApiClient {
       'lte_band_lock,nr5g_nsa_band_lock,nr5g_sa_band_lock,dns_mode,prefer_dns_manual,standby_dns_manual,ipv6_dns_mode,ipv6_prefer_dns_manual,ipv6_standby_dns_manual,pdp_type,realtime_rx_thrpt,realtime_tx_thrpt,realtime_rx_bytes,realtime_tx_bytes,realtime_time,monthly_rx_bytes,monthly_tx_bytes,data_volume_limit_switch,data_volume_limit_size,data_volume_limit_unit,data_volume_alert_percent,traffic_clear_date';
 
   static const String _telemetryBatch3 =
-      'pm_sensor_mdm,pm_modem_5g,wifi_chip_temp,therm_pa_level,therm_tj_level,model_name,wa_inner_version,cr_version,hardware_version,web_version,imei,imsi,wlan_mac_address,wifi_onoff_state,sta_count,sms_unread_num,night_mode_switch,ant_switch_enable,thermal_control_enable,net_link_detect_enable,loginfo';
+      'pm_sensor_mdm,pm_modem_5g,wifi_chip_temp,therm_pa_level,therm_tj_level,model_name,wa_inner_version,cr_version,hardware_version,web_version,imei,imsi,wlan_mac_address,wifi_onoff_state,wifi_access_sta_num,sms_unread_num,night_mode_switch,ant_switch_enable,thermal_control_enable,net_link_detect_enable,user_ip_addr,loginfo';
 
   Future<RouterTelemetry> fetchTelemetry() async {
     if (profile.demoMode) {
@@ -345,6 +363,19 @@ class ZteApiClient {
         antExternalEnabled: _demoAntExt,
         thermalControlEnabled: _demoThermal,
         watchdogEnabled: false,
+        smsStorage: SmsStorageInfo(
+          localUsed: _demoSms.length,
+          localMax: 100,
+          simUsed: 0,
+          simMax: 50,
+          unreadCount: _demoSms.where((m) => m.isUnread).length,
+        ),
+        loginAudit: const LoginAuditInfo(
+          lastLoginTime: '2026-12-23 00:12:40',
+          lastLoginIp: '192.168.100.102',
+          lastLoginState: '上次登录成功',
+          currentClientIp: '192.168.100.102',
+        ),
       );
     }
 
@@ -352,8 +383,10 @@ class ZteApiClient {
       getCmd(_telemetryBatch1),
       getCmd(_telemetryBatch2),
       getCmd(_telemetryBatch3),
+      getCmd('sms_capacity_info', multiData: false).catchError((_) => <String, dynamic>{}),
     ]);
     final d = <String, dynamic>{...results[0], ...results[1], ...results[2]};
+    final cap = results[3];
 
     // Detect silent session expiry (per FIELDS.md)
     if ((d['loginfo'] ?? '').toString().toLowerCase() != 'ok') {
@@ -454,12 +487,26 @@ class ZteApiClient {
       imsi: str('imsi'),
       macAddress: str('wlan_mac_address'),
       wifiEnabled: str('wifi_onoff_state') != '0',
-      connectedDevicesCount: intVal('sta_count'),
+      connectedDevicesCount: intVal('wifi_access_sta_num'),
       smsUnreadCount: intVal('sms_unread_num'),
       nightModeLedEnabled: str('night_mode_switch') == '1',
       antExternalEnabled: str('ant_switch_enable') == '1',
       thermalControlEnabled: str('thermal_control_enable') != '0',
       watchdogEnabled: str('net_link_detect_enable') == '1',
+      smsStorage: SmsStorageInfo(
+        localUsed: (int.tryParse((cap['sms_nv_rev_total'] ?? '0').toString()) ?? 0) +
+            (int.tryParse((cap['sms_nv_send_total'] ?? '0').toString()) ?? 0) +
+            (int.tryParse((cap['sms_nv_draftbox_total'] ?? '0').toString()) ?? 0),
+        localMax: int.tryParse((cap['sms_nv_total'] ?? '100').toString()) ?? 100,
+        simUsed: (int.tryParse((cap['sms_sim_rev_total'] ?? '0').toString()) ?? 0) +
+            (int.tryParse((cap['sms_sim_send_total'] ?? '0').toString()) ?? 0) +
+            (int.tryParse((cap['sms_sim_draftbox_total'] ?? '0').toString()) ?? 0),
+        simMax: int.tryParse((cap['sms_sim_total'] ?? '0').toString()) ?? 0,
+        unreadCount: intVal('sms_unread_num'),
+      ),
+      loginAudit: LoginAuditInfo(
+        currentClientIp: str('user_ip_addr'),
+      ),
     );
   }
 
@@ -817,6 +864,7 @@ class ZteApiClient {
     return (res['result'] ?? '').toString() == 'success';
   }
 
+  @override
   Future<bool> deleteSms(List<String> ids) async {
     if (ids.isEmpty) return true;
     if (profile.demoMode) {
@@ -826,6 +874,19 @@ class ZteApiClient {
     final res = await setCmd('DELETE_SMS', {
       'notCallback': 'true',
       'msg_id': '${ids.join(';')};',
+    });
+    return (res['result'] ?? '').toString() == 'success';
+  }
+
+  @override
+  Future<bool> deleteAllSms({int memStore = 1}) async {
+    if (profile.demoMode) {
+      _demoSms.clear();
+      return true;
+    }
+    final res = await setCmd('ALL_DELETE_SMS', {
+      'notCallback': 'true',
+      'which_cgi': memStore == 0 ? 'sim' : 'nv',
     });
     return (res['result'] ?? '').toString() == 'success';
   }
@@ -999,35 +1060,125 @@ class ZteApiClient {
     return (res['result'] ?? '').toString() == 'success';
   }
 
+  /// Fixed ZTE MC801A1 connected devices loader:
+  /// `station_list` and `lan_station_list` return JSON arrays ONLY when queried
+  /// individually WITHOUT `multi_data=1` (verified from firmware `js/service.js`).
+  @override
   Future<List<ConnectedDevice>> fetchConnectedDevices() async {
     if (profile.demoMode) {
       return const [
         ConnectedDevice(mac: 'A4:83:E7:21:9B:04', ip: '192.168.100.102', hostname: 'iPhone 16 Pro', interfaceType: '5GHz Wi-Fi 6'),
         ConnectedDevice(mac: '3C:22:FB:88:14:D2', ip: '192.168.100.105', hostname: 'MacBook Pro', interfaceType: '5GHz Wi-Fi 6'),
         ConnectedDevice(mac: 'D8:BB:C1:4A:77:09', ip: '192.168.100.108', hostname: 'Windows-Workstation', interfaceType: 'LAN 2.5G'),
-        ConnectedDevice(mac: '74:4D:28:11:CC:51', ip: '192.168.100.112', hostname: 'HomeLab-NAS', interfaceType: 'LAN 1G'),
-        ConnectedDevice(mac: 'F0:18:98:6E:22:A8', ip: '192.168.100.118', hostname: 'iPad Pro', interfaceType: '5GHz Wi-Fi 6'),
+        ConnectedDevice(mac: '74:4D:28:11:CC:51', ip: '192.168.100.112', hostname: 'HomeLab-NAS', interfaceType: 'LAN 1G', addressSource: 'Static'),
+        ConnectedDevice(mac: 'F0:18:98:6E:22:A8', ip: '192.168.100.118', hostname: 'iPad mini 8', interfaceType: '5GHz Wi-Fi 6'),
         ConnectedDevice(mac: '50:EC:50:99:3B:10', ip: '192.168.100.125', hostname: 'Mi-SmartHome', interfaceType: '2.4GHz'),
       ];
     }
-    final d = await getCmd('station_list,lan_station_list');
+
+    final results = await Future.wait([
+      getCmd('station_list', multiData: false).catchError((_) => <String, dynamic>{}),
+      getCmd('lan_station_list', multiData: false).catchError((_) => <String, dynamic>{}),
+    ]);
+
     final devices = <ConnectedDevice>[];
-    for (final entry in [('station_list', 'Wi-Fi'), ('lan_station_list', 'LAN')]) {
-      final raw = d[entry.$1];
-      if (raw is List) {
-        for (final item in raw) {
-          if (item is Map<String, dynamic>) {
-            devices.add(ConnectedDevice(
-              mac: (item['mac_addr'] ?? '').toString(),
-              ip: (item['ip_addr'] ?? '').toString(),
-              hostname: (item['hostname'] ?? 'Unknown Device').toString(),
-              interfaceType: entry.$2,
-            ));
-          }
+    final seenMac = <String>{};
+
+    void parseList(dynamic raw, String defaultIface) {
+      if (raw is! List) return;
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final mac = (item['mac_addr'] ?? item['mac'] ?? '').toString().toUpperCase();
+        if (mac.isEmpty || seenMac.contains(mac)) continue;
+        seenMac.add(mac);
+        final ssidIdx = (item['ssid_index'] ?? '').toString();
+        String iface = defaultIface;
+        if (defaultIface == 'Wi-Fi') {
+          if (ssidIdx == '0') iface = '2.4GHz Wi-Fi';
+          if (ssidIdx == '1') iface = '5GHz Wi-Fi';
+          if (ssidIdx == '2') iface = '访客 Wi-Fi';
         }
+        final host = (item['hostname'] ?? item['host_name'] ?? '').toString().trim();
+        devices.add(ConnectedDevice(
+          mac: mac,
+          ip: (item['ip_addr'] ?? item['ip'] ?? '').toString(),
+          hostname: host.isEmpty ? '未知设备' : host,
+          interfaceType: iface,
+          isOnline: true,
+          addressSource: 'DHCP',
+        ));
       }
     }
+
+    parseList(results[0]['station_list'], 'Wi-Fi');
+    parseList(results[1]['lan_station_list'] ?? results[1]['station_list'], 'LAN 有线');
     return devices;
+  }
+
+  @override
+  Future<List<DhcpStaticLease>> fetchStaticDhcpLeases() async {
+    if (profile.demoMode) return List<DhcpStaticLease>.from(_demoStaticLeases);
+    final d = await getCmd('current_static_addr_list', multiData: false)
+        .catchError((_) => <String, dynamic>{});
+    final raw = d['current_static_addr_list'];
+    if (raw is! List) return [];
+    final list = <DhcpStaticLease>[];
+    for (int i = 0; i < raw.length; i++) {
+      final m = raw[i];
+      if (m is! Map) continue;
+      final mac = (m['mac'] ?? '').toString().toUpperCase();
+      final ip = (m['ip'] ?? '').toString();
+      if (mac.isEmpty || ip.isEmpty) continue;
+      list.add(DhcpStaticLease(
+        id: '$i',
+        hostname: (m['hostname'] ?? mac).toString(),
+        mac: mac,
+        ip: ip,
+      ));
+    }
+    return list;
+  }
+
+  @override
+  Future<bool> saveStaticDhcpLease({
+    required String mac,
+    required String ip,
+    required String hostname,
+  }) async {
+    final normMac = mac.trim().toUpperCase();
+    final normIp = ip.trim();
+    if (profile.demoMode) {
+      _demoStaticLeases.removeWhere((l) => l.mac == normMac);
+      _demoStaticLeases.add(DhcpStaticLease(
+        id: '${_demoStaticLeases.length}',
+        hostname: hostname.isEmpty ? normMac : hostname,
+        mac: normMac,
+        ip: normIp,
+      ));
+      return true;
+    }
+    final res = await setCmd('DHCP_RESERVATION_TO_STATIC', {
+      'action': 'add',
+      'mac_addr': normMac,
+      'ip_addr': normIp,
+      'host_name': hostname.trim().isEmpty ? 'Device' : hostname.trim(),
+    });
+    return (res['result'] ?? '').toString() == 'success';
+  }
+
+  @override
+  Future<bool> deleteStaticDhcpLease(DhcpStaticLease lease) async {
+    if (profile.demoMode) {
+      _demoStaticLeases.removeWhere((l) => l.mac == lease.mac);
+      return true;
+    }
+    final res = await setCmd('DHCP_RESERVATION_TO_STATIC', {
+      'action': 'del',
+      'mac_addr': lease.mac,
+      'ip_addr': lease.ip,
+      'host_name': lease.hostname,
+    });
+    return (res['result'] ?? '').toString() == 'success';
   }
 
   Future<bool> renameDevice({required String mac, required String hostname}) async {

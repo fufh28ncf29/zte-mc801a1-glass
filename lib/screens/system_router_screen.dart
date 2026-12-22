@@ -286,6 +286,9 @@ class SystemRouterScreen extends StatelessWidget {
               GlassInfoRow(label: 'IMEI', value: t.imei),
               GlassInfoRow(label: 'IMSI', value: t.imsi),
               GlassInfoRow(label: 'WLAN MAC', value: t.macAddress),
+              GlassInfoRow(label: '上次登录时间', value: t.loginAudit.lastLoginTime),
+              GlassInfoRow(label: '上次登录 IP', value: t.loginAudit.lastLoginIp),
+              GlassInfoRow(label: '登录状态', value: t.loginAudit.lastLoginState),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,

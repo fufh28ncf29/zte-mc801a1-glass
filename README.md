@@ -1,6 +1,9 @@
-# ZTE Glass — 中兴 MC801A1 原生 iOS & Android 客户端
+# ZTE Glass — 多品牌 5G CPE 原生 iOS / iPadOS / Android 液态玻璃客户端
 
-基于 **Apple Liquid Glass (iOS 26)** 全平台设计语言打造的中兴 **ZTE MC801A1 5G CPE** 原生跨平台客户端（Flutter / Dart），直接依据实机固件 `BD_FLYMODEMMC801A1V1.0.0B06`（默认 `192.168.100.1` / `admin`）提取的完整 `goform` 接口构建，完整移植原厂 Web 后台所有核心功能，并深度融合 [`j0sp0r/ZTE-MC801-change-DNS`](https://github.com/j0sp0r/ZTE-MC801-change-DNS) 隐藏高级射频/DNS 能力与原生短信转发桥接引擎（可直接替代 Docker `zte-sms-bridge`）。
+基于 **Apple Liquid Glass (iOS 26)** 全平台设计语言打造的双品牌 5G CPE 原生客户端（Flutter / Dart），**一个 App 一键切换管理两台不同厂商的 5G CPE**：
+- **华为 5G CPE 5s（H153-381）**：完整原生实现华为 HiLink XML 协议与 **SCRAM-SHA256** 挑战认证（实测验证 `192.168.8.1`，固件 `4.0.0.5(H6623SP2C233)`）。
+- **中兴 MC801A1 5G CPE**：完整原生实现 `goform` JSON 协议、`SHA-256 + LD` 与 `AD` 令牌校验（实测验证 `192.168.100.1`，固件 `BD_FLYMODEMMC801A1V1.0.0B06`），并深度融合 [`j0sp0r/ZTE-MC801-change-DNS`](https://github.com/j0sp0r/ZTE-MC801-change-DNS) 隐藏高级射频/DNS 能力。
+- **内置多通道短信转发桥接引擎**（替代 Docker `zte-sms-bridge`）、**短信存储空间管理与批量/一键清空**、**DHCP 动态租约与静态 IP 绑定管理**、**上次登录时间与登录 IP 审计展示**。
 
 ---
 

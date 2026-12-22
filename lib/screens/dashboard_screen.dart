@@ -252,10 +252,48 @@ class DashboardScreen extends StatelessWidget {
               ),
               GlassInfoRow(
                 label: '在线时长 / 在线终端',
-                value: '${Formatters.formatDuration(t.sessionSeconds)} · ${ctrl.devices.length} 台设备',
+                value:
+                    '${Formatters.formatDuration(t.sessionSeconds)} · ${ctrl.devices.where((d) => d.isOnline).length > 0 ? ctrl.devices.where((d) => d.isOnline).length : t.connectedDevicesCount} 台在线',
               ),
               GlassInfoRow(label: 'WAN IPv4', value: t.wanIp),
               GlassInfoRow(label: 'WAN IPv6', value: t.wanIpv6),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3.5 LAST LOGIN AUDIT & LOGIN IP GLASS CARD
+        LiquidGlassCard(
+          tint: p.accentViolet,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GlassSectionHeader(
+                title: '上次登录信息与登录 IP',
+                icon: CupertinoIcons.person_crop_circle_badge_checkmark,
+                trailing: Text(
+                  ctrl.activeProfile.vendor.shortTag,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.accentViolet,
+                  ),
+                ),
+              ),
+              GlassInfoRow(
+                label: '上次登录时间',
+                value: t.loginAudit.lastLoginTime.isEmpty ? '暂无记录' : t.loginAudit.lastLoginTime,
+              ),
+              GlassInfoRow(
+                label: '上次登录 IP',
+                value: t.loginAudit.lastLoginIp.isEmpty ? '—' : t.loginAudit.lastLoginIp,
+                valueColor: p.accentCyan,
+              ),
+              GlassInfoRow(
+                label: '登录状态 / 当前本机 IP',
+                value:
+                    '${t.loginAudit.lastLoginState.isEmpty ? '正常' : t.loginAudit.lastLoginState} · ${t.loginAudit.currentClientIp.isEmpty ? '—' : t.loginAudit.currentClientIp}',
+              ),
             ],
           ),
         ),
@@ -297,7 +335,41 @@ class DashboardScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
+
+          // ONE-TAP MULTI-CPE QUICK SWITCHER BAR (Huawei H153-381 <-> ZTE MC801A1)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ...ctrl.profiles.map(
+                  (prof) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: LiquidGlassChip(
+                      label: '${prof.vendor == CpeVendor.huaweiH153 ? '华为' : '中兴'} · ${prof.host}',
+                      selected: prof.id == ctrl.activeProfileId,
+                      accent: prof.vendor == CpeVendor.huaweiH153 ? p.accentCyan : p.accentBlue,
+                      onTap: () async {
+                        if (prof.id == ctrl.activeProfileId) return;
+                        final res = await ctrl.switchProfile(prof.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${prof.name}: ${res.message}')),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                LiquidGlassChip(
+                  label: '+ 管理/切换设备',
+                  selected: false,
+                  onTap: () => _showConnectionSheet(context, ctrl),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -354,13 +426,17 @@ class DashboardScreen extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          'ZTE ${t.modelName}',
-                          style: TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.7,
-                            color: p.textPrimary,
+                        Flexible(
+                          child: Text(
+                            t.modelName.isEmpty ? ctrl.activeProfile.name : t.modelName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.7,
+                              color: p.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -386,30 +462,11 @@ class DashboardScreen extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (!metrics.isCompact) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
-                              color: p.inputFill,
-                              border: Border.all(color: p.glassBorderTop.withOpacity(0.4)),
-                            ),
-                            child: Text(
-                              metrics.deviceBadge,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: p.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${ctrl.api.profile.host} · ${t.firmwareVersion.isEmpty ? 'BD_FLYMODEMMC801A1V1.0.0B06' : t.firmwareVersion}',
+                      '${ctrl.api.profile.host} · ${ctrl.activeProfile.vendor.shortTag} · ${t.firmwareVersion.isEmpty ? '已就绪' : t.firmwareVersion}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: p.textSecondary),
@@ -432,7 +489,41 @@ class DashboardScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
+
+          // ONE-TAP MULTI-CPE QUICK SWITCHER BAR (Huawei H153-381 <-> ZTE MC801A1)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ...ctrl.profiles.map(
+                  (prof) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: LiquidGlassChip(
+                      label: '${prof.vendor == CpeVendor.huaweiH153 ? '华为' : '中兴'} · ${prof.host}',
+                      selected: prof.id == ctrl.activeProfileId,
+                      accent: prof.vendor == CpeVendor.huaweiH153 ? p.accentCyan : p.accentBlue,
+                      onTap: () async {
+                        if (prof.id == ctrl.activeProfileId) return;
+                        final res = await ctrl.switchProfile(prof.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${prof.name}: ${res.message}')),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                LiquidGlassChip(
+                  label: '+ 管理/切换设备',
+                  selected: false,
+                  onTap: () => _showConnectionSheet(context, ctrl),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
 
           if (ctrl.lastError != null)
             LiquidGlassCard(
@@ -472,37 +563,126 @@ class DashboardScreen extends StatelessWidget {
   }
 
   void _showConnectionSheet(BuildContext context, RouterController ctrl) {
-    final hostCtrl = TextEditingController(text: ctrl.api.profile.host);
-    final pwdCtrl = TextEditingController(text: ctrl.api.profile.password);
-    bool demo = ctrl.api.profile.demoMode;
+    RouterProfile editing = ctrl.activeProfile;
+    final nameCtrl = TextEditingController(text: editing.name);
+    final hostCtrl = TextEditingController(text: editing.host);
+    final userCtrl = TextEditingController(text: editing.username);
+    final pwdCtrl = TextEditingController(text: editing.password);
+    CpeVendor vendor = editing.vendor;
+    bool demo = editing.demoMode;
 
     showLiquidGlassSheet(
       context: context,
-      title: '连接 MC801A1 路由器',
+      title: '多设备 CPE 管理与切换',
       child: StatefulBuilder(
         builder: (ctx, setState) {
           final p = LiquidGlassPalette.of(ctx);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text('已保存的 CPE 设备（点击快速切换）',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textSecondary)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ...ctrl.profiles.map((prof) => LiquidGlassChip(
+                        label: '${prof.name} (${prof.host})',
+                        selected: prof.id == editing.id,
+                        onTap: () => setState(() {
+                          editing = prof;
+                          nameCtrl.text = prof.name;
+                          hostCtrl.text = prof.host;
+                          userCtrl.text = prof.username;
+                          pwdCtrl.text = prof.password;
+                          vendor = prof.vendor;
+                          demo = prof.demoMode;
+                        }),
+                      )),
+                  LiquidGlassChip(
+                    label: '+ 新建 CPE',
+                    selected: false,
+                    accent: p.accentMint,
+                    onTap: () => setState(() {
+                      editing = RouterProfile(
+                        id: 'cpe-${DateTime.now().millisecondsSinceEpoch}',
+                        name: '新 5G CPE 设备',
+                        vendor: CpeVendor.huaweiH153,
+                        host: '192.168.8.1',
+                        password: '',
+                      );
+                      nameCtrl.text = editing.name;
+                      hostCtrl.text = editing.host;
+                      userCtrl.text = editing.username;
+                      pwdCtrl.text = editing.password;
+                      vendor = editing.vendor;
+                      demo = false;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text('设备厂商协议',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textSecondary)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  LiquidGlassChip(
+                    label: '华为 H153-381 (HiLink)',
+                    selected: vendor == CpeVendor.huaweiH153,
+                    accent: p.accentCyan,
+                    onTap: () => setState(() {
+                      vendor = CpeVendor.huaweiH153;
+                      if (hostCtrl.text == '192.168.100.1') hostCtrl.text = '192.168.8.1';
+                    }),
+                  ),
+                  LiquidGlassChip(
+                    label: '中兴 MC801A1 (goform)',
+                    selected: vendor == CpeVendor.zteMc801a1,
+                    accent: p.accentBlue,
+                    onTap: () => setState(() {
+                      vendor = CpeVendor.zteMc801a1;
+                      if (hostCtrl.text == '192.168.8.1') hostCtrl.text = '192.168.100.1';
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              GlassTextField(controller: nameCtrl, label: '设备备注名'),
+              const SizedBox(height: 10),
               GlassTextField(
                 controller: hostCtrl,
-                label: '路由器管理地址',
-                hint: '192.168.100.1',
+                label: '管理后台 IP 地址',
+                hint: vendor.defaultHost,
               ),
-              const SizedBox(height: 12),
-              GlassTextField(
-                controller: pwdCtrl,
-                label: '管理员密码 (SHA-256 挑战加密)',
-                hint: 'admin',
-                obscureText: true,
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: GlassTextField(
+                      controller: userCtrl,
+                      label: '账号 (默认 admin)',
+                      hint: 'admin',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GlassTextField(
+                      controller: pwdCtrl,
+                      label: '管理员密码',
+                      obscureText: true,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('离线演示模式 (无设备预览 UI)',
-                      style: TextStyle(fontSize: 13.5, color: p.textPrimary)),
+                  Text('离线演示模式 (仿真当前厂商数据)',
+                      style: TextStyle(fontSize: 13, color: p.textPrimary)),
                   CupertinoSwitch(
                     value: demo,
                     activeTrackColor: p.accentViolet,
@@ -510,26 +690,51 @@ class DashboardScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              LiquidGlassButton(
-                label: '保存并立即连接',
-                icon: CupertinoIcons.link,
-                filled: true,
-                onPressed: () async {
-                  Navigator.of(ctx).pop();
-                  final res = await ctrl.saveProfileAndConnect(
-                    RouterProfile(
-                      host: hostCtrl.text.trim(),
-                      password: pwdCtrl.text,
-                      demoMode: demo,
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (ctrl.profiles.length > 1) ...[
+                    LiquidGlassButton(
+                      label: '删除',
+                      accent: p.accentCoral,
+                      onPressed: () async {
+                        await ctrl.deleteProfile(editing.id);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
                     ),
-                  );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.message)),
-                    );
-                  }
-                },
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: LiquidGlassButton(
+                      label: '保存并立即连接',
+                      icon: CupertinoIcons.link,
+                      filled: true,
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        final res = await ctrl.saveProfileAndConnect(
+                          RouterProfile(
+                            id: editing.id,
+                            name: nameCtrl.text.trim().isEmpty
+                                ? vendor.displayName
+                                : nameCtrl.text.trim(),
+                            vendor: vendor,
+                            host: hostCtrl.text.trim(),
+                            username: userCtrl.text.trim().isEmpty
+                                ? 'admin'
+                                : userCtrl.text.trim(),
+                            password: pwdCtrl.text,
+                            demoMode: demo,
+                          ),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(res.message)),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
               ),
             ],
           );

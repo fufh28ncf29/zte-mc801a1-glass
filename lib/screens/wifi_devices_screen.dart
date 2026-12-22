@@ -148,23 +148,106 @@ class WifiDevicesScreen extends StatelessWidget {
           rightPane: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-        // 3. CONNECTED DEVICES (WI-FI + LAN)
+        // 3. CONNECTED DEVICES (WI-FI + LAN + DHCP LEASE INFO)
         LiquidGlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               GlassSectionHeader(
-                title: '已连接终端 (${ctrl.devices.length})',
+                title:
+                    '已连接与 DHCP 终端 (${ctrl.devices.where((d) => d.isOnline).length} 在线 / 共 ${ctrl.devices.length})',
                 icon: CupertinoIcons.device_laptop,
                 trailing: Text(
-                  'Wi-Fi & LAN',
+                  'DHCP / LAN',
                   style: TextStyle(fontSize: 11.5, color: p.textSecondary),
                 ),
               ),
               if (ctrl.devices.isEmpty)
                 Text('当前没有检测到在线终端', style: TextStyle(color: p.textSecondary))
               else
-                ...ctrl.devices.map((d) => _DeviceRow(device: d, ctrl: ctrl)),
+                ...ctrl.devices.map((d) => _DeviceRow(
+                      device: d,
+                      ctrl: ctrl,
+                      isBound: ctrl.staticDhcpLeases
+                          .any((l) => l.mac.toUpperCase() == d.mac.toUpperCase()),
+                      onBindIp: () => _showBindDhcpSheet(
+                        context,
+                        ctrl,
+                        initialMac: d.mac,
+                        initialIp: d.ip,
+                        initialName: d.hostname,
+                      ),
+                    )),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 4. DHCP STATIC IP RESERVATIONS MANAGEMENT
+        LiquidGlassCard(
+          tint: p.accentMint,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GlassSectionHeader(
+                title: 'DHCP 静态 IP 绑定管理 (${ctrl.staticDhcpLeases.length})',
+                icon: CupertinoIcons.pin_fill,
+                trailing: LiquidGlassButton(
+                  label: '新增绑定',
+                  icon: CupertinoIcons.add,
+                  compact: true,
+                  accent: p.accentMint,
+                  onPressed: () => _showBindDhcpSheet(context, ctrl),
+                ),
+              ),
+              Text(
+                '地址池范围: ${ctrl.lanConfig.dhcpStart} - ${ctrl.lanConfig.dhcpEnd} · 将设备 MAC 固定分配指定局域网 IP',
+                style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+              ),
+              const SizedBox(height: 10),
+              if (ctrl.staticDhcpLeases.isEmpty)
+                Text('尚未配置静态 DHCP IP 绑定，可点击上方设备旁的“固定 IP”快速绑定。',
+                    style: TextStyle(fontSize: 12.5, color: p.textSecondary))
+              else
+                ...ctrl.staticDhcpLeases.map(
+                  (lease) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(CupertinoIcons.pin_fill, size: 15, color: p.accentMint),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${lease.ip}  ·  ${lease.hostname}',
+                                  style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: p.textPrimary)),
+                              Text(lease.mac,
+                                  style: TextStyle(fontSize: 11, color: p.textSecondary)),
+                            ],
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minSize: 28,
+                          onPressed: () async {
+                            await ctrl.api.deleteStaticDhcpLease(lease);
+                            await ctrl.refreshAll();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('已移除 ${lease.ip} 的静态 IP 绑定')),
+                              );
+                            }
+                          },
+                          child: Icon(CupertinoIcons.trash, size: 17, color: p.accentCoral),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -270,6 +353,59 @@ class WifiDevicesScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showBindDhcpSheet(
+    BuildContext context,
+    RouterController ctrl, {
+    String initialMac = '',
+    String initialIp = '',
+    String initialName = '',
+  }) {
+    final macCtrl = TextEditingController(text: initialMac);
+    final ipCtrl = TextEditingController(text: initialIp);
+    final nameCtrl = TextEditingController(text: initialName);
+
+    showLiquidGlassSheet(
+      context: context,
+      title: 'DHCP 固定 IP 分配 (MAC 绑定)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GlassTextField(controller: nameCtrl, label: '设备名称', hint: '例如 HomeLab-NAS'),
+          const SizedBox(height: 10),
+          GlassTextField(controller: macCtrl, label: '设备 MAC 地址', hint: 'AA:BB:CC:DD:EE:FF'),
+          const SizedBox(height: 10),
+          GlassTextField(
+            controller: ipCtrl,
+            label: '分配固定 IP 地址',
+            hint: '${ctrl.lanConfig.dhcpStart} - ${ctrl.lanConfig.dhcpEnd}',
+          ),
+          const SizedBox(height: 14),
+          LiquidGlassButton(
+            label: '保存静态 DHCP 绑定',
+            icon: CupertinoIcons.pin_fill,
+            filled: true,
+            accent: LiquidGlassPalette.of(context).accentMint,
+            onPressed: () async {
+              if (macCtrl.text.trim().isEmpty || ipCtrl.text.trim().isEmpty) return;
+              final ok = await ctrl.api.saveStaticDhcpLease(
+                mac: macCtrl.text.trim(),
+                ip: ipCtrl.text.trim(),
+                hostname: nameCtrl.text.trim(),
+              );
+              await ctrl.refreshAll();
+              if (context.mounted) {
+                Navigator.of(context).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(ok ? '已固定分配 IP ${ipCtrl.text.trim()}' : '绑定失败，请检查 IP 是否在网段内')),
+                );
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -388,55 +524,127 @@ class _WifiBandCard extends StatelessWidget {
 class _DeviceRow extends StatelessWidget {
   final ConnectedDevice device;
   final RouterController ctrl;
-  const _DeviceRow({required this.device, required this.ctrl});
+  final bool isBound;
+  final VoidCallback onBindIp;
+
+  const _DeviceRow({
+    required this.device,
+    required this.ctrl,
+    required this.isBound,
+    required this.onBindIp,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = LiquidGlassPalette.of(context);
+    final leaseHours = device.leaseTimeSeconds > 0
+        ? ' · 租期 ${(device.leaseTimeSeconds / 3600).toStringAsFixed(0)}h'
+        : '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(13),
-              color: p.accentBlue.withOpacity(0.16),
-            ),
-            child: Icon(
-              device.interfaceType.contains('LAN')
-                  ? CupertinoIcons.desktopcomputer
-                  : CupertinoIcons.device_phone_portrait,
-              size: 18,
-              color: p.accentBlue,
-            ),
+          Stack(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(13),
+                  color: (device.isOnline ? p.accentBlue : p.textTertiary)
+                      .withOpacity(0.16),
+                ),
+                child: Icon(
+                  device.interfaceType.contains('LAN')
+                      ? CupertinoIcons.desktopcomputer
+                      : CupertinoIcons.device_phone_portrait,
+                  size: 18,
+                  color: device.isOnline ? p.accentBlue : p.textTertiary,
+                ),
+              ),
+              Positioned(
+                right: 1,
+                bottom: 1,
+                child: Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: device.isOnline ? p.accentMint : p.textTertiary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.baseCanvas, width: 1.5),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  device.hostname,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13.5,
-                      color: p.textPrimary),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        device.hostname,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                            color: p.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        color: (isBound || device.addressSource == 'Static'
+                                ? p.accentMint
+                                : p.accentCyan)
+                            .withOpacity(0.18),
+                      ),
+                      child: Text(
+                        isBound || device.addressSource == 'Static' ? '静态 IP' : 'DHCP',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: isBound || device.addressSource == 'Static'
+                              ? p.accentMint
+                              : p.accentCyan,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
-                  '${device.ip} · ${device.mac} · ${device.interfaceType}',
+                  '${device.ip} · ${device.mac}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: p.textSecondary),
+                ),
+                Text(
+                  '${device.interfaceType}${device.brand.isNotEmpty ? ' · ${device.brand}' : ''}$leaseHours',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: p.textTertiary),
                 ),
               ],
             ),
           ),
           CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            minSize: 28,
+            onPressed: onBindIp,
+            child: Icon(
+              isBound ? CupertinoIcons.pin_fill : CupertinoIcons.pin,
+              size: 17,
+              color: isBound ? p.accentMint : p.accentCyan,
+            ),
+          ),
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
             minSize: 28,
             onPressed: () {
               final nameCtrl = TextEditingController(text: device.hostname);

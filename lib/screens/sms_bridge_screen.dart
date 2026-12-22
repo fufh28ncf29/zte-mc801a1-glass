@@ -18,6 +18,8 @@ class SmsBridgeScreen extends StatefulWidget {
 
 class _SmsBridgeScreenState extends State<SmsBridgeScreen> {
   int _segment = 0; // 0: SMS, 1: Bridge, 2: Phonebook
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = {};
 
   String? _extractOtp(String text) {
     final m = RegExp(r'(?:验证码|code|OTP|校验码)[^\d]{0,12}(\d{4,8})', caseSensitive: false)
@@ -136,118 +138,278 @@ class _SmsBridgeScreenState extends State<SmsBridgeScreen> {
 
   List<Widget> _buildSmsList(
       BuildContext context, RouterController ctrl, LiquidGlassPalette p) {
+    final storage = ctrl.telemetry.smsStorage;
+    final storageBar = LiquidGlassCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'CPE 短信存储管理 (${storage.localUsed} / ${storage.localMax} 条)',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                '未读 ${storage.unreadCount}',
+                style: TextStyle(fontSize: 11.5, color: p.accentCyan, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              height: 7,
+              color: p.divider,
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: storage.localUsageRatio,
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [p.accentBlue, p.accentCyan]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              LiquidGlassChip(
+                label: '设备存储 (${storage.localUsed})',
+                selected: ctrl.smsMemStore == 1,
+                onTap: () => ctrl.setSmsMemStore(1),
+              ),
+              LiquidGlassChip(
+                label: 'SIM 卡存储 (${storage.simUsed})',
+                selected: ctrl.smsMemStore == 0,
+                onTap: () => ctrl.setSmsMemStore(0),
+              ),
+              LiquidGlassButton(
+                label: _selectionMode ? '取消多选' : '批量删除',
+                compact: true,
+                onPressed: () => setState(() {
+                  _selectionMode = !_selectionMode;
+                  _selectedIds.clear();
+                }),
+              ),
+              if (_selectionMode && _selectedIds.isNotEmpty)
+                LiquidGlassButton(
+                  label: '删除所选 (${_selectedIds.length})',
+                  compact: true,
+                  filled: true,
+                  accent: p.accentCoral,
+                  onPressed: () async {
+                    final ids = _selectedIds.toList();
+                    await ctrl.api.deleteSms(ids);
+                    setState(() {
+                      _selectedIds.clear();
+                      _selectionMode = false;
+                    });
+                    await ctrl.refreshAll();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('已删除 ${ids.length} 条 CPE 储存短信')),
+                      );
+                    }
+                  },
+                ),
+              LiquidGlassButton(
+                label: '清空全部短信',
+                icon: CupertinoIcons.trash_fill,
+                compact: true,
+                accent: p.accentCoral,
+                onPressed: () => _confirmClearAllSms(context, ctrl),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
     if (ctrl.smsMessages.isEmpty) {
       return [
+        storageBar,
         LiquidGlassCard(
           child: Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 28),
-              child: Text('暂无短信记录', style: TextStyle(color: p.textSecondary)),
+              child: Text('当前存储区域暂无短信记录', style: TextStyle(color: p.textSecondary)),
             ),
           ),
         ),
       ];
     }
 
-    return ctrl.smsMessages.map((sms) {
-      final otp = _extractOtp(sms.content);
-      return LiquidGlassCard(
-        margin: const EdgeInsets.only(bottom: 12),
-        tint: sms.isUnread ? p.accentCyan : null,
-        onTap: () async {
-          if (sms.isUnread) {
-            await ctrl.api.markSmsRead([sms.id]);
-            await ctrl.refreshAll();
-          }
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (sms.isUnread)
-                  Container(
-                    width: 8,
-                    height: 8,
-                    margin: const EdgeInsets.only(right: 7),
-                    decoration: BoxDecoration(
-                      color: p.accentCyan,
-                      shape: BoxShape.circle,
+    return [
+      storageBar,
+      ...ctrl.smsMessages.map((sms) {
+        final otp = _extractOtp(sms.content);
+        final selected = _selectedIds.contains(sms.id);
+        return LiquidGlassCard(
+          margin: const EdgeInsets.only(bottom: 12),
+          tint: selected ? p.accentCoral : (sms.isUnread ? p.accentCyan : null),
+          onTap: () async {
+            if (_selectionMode) {
+              setState(() {
+                if (selected) {
+                  _selectedIds.remove(sms.id);
+                } else {
+                  _selectedIds.add(sms.id);
+                }
+              });
+              return;
+            }
+            if (sms.isUnread) {
+              await ctrl.api.markSmsRead([sms.id]);
+              await ctrl.refreshAll();
+            }
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (_selectionMode)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Icon(
+                        selected
+                            ? CupertinoIcons.checkmark_circle_fill
+                            : CupertinoIcons.circle,
+                        size: 20,
+                        color: selected ? p.accentCoral : p.textTertiary,
+                      ),
+                    ),
+                  if (sms.isUnread && !_selectionMode)
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 7),
+                      decoration: BoxDecoration(
+                        color: p.accentCyan,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  Icon(
+                    sms.isSent
+                        ? CupertinoIcons.arrow_up_right_circle_fill
+                        : CupertinoIcons.chat_bubble_text_fill,
+                    size: 16,
+                    color: sms.isSent ? p.accentViolet : p.accentBlue,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      sms.number,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
                     ),
                   ),
-                Icon(
-                  sms.isSent
-                      ? CupertinoIcons.arrow_up_right_circle_fill
-                      : CupertinoIcons.chat_bubble_text_fill,
-                  size: 16,
-                  color: sms.isSent ? p.accentViolet : p.accentBlue,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    sms.number,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                    ),
+                  Text(
+                    Formatters.formatZteDate(sms.date),
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
                   ),
-                ),
-                Text(
-                  Formatters.formatZteDate(sms.date),
-                  style: TextStyle(fontSize: 11, color: p.textTertiary),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              sms.content,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.45,
-                color: p.textPrimary,
+                ],
               ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                if (otp != null)
+              const SizedBox(height: 8),
+              Text(
+                sms.content,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (otp != null)
+                    LiquidGlassButton(
+                      label: '复制验证码 $otp',
+                      icon: CupertinoIcons.doc_on_clipboard_fill,
+                      compact: true,
+                      filled: true,
+                      accent: p.accentMint,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: otp));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已复制验证码 $otp')),
+                        );
+                      },
+                    ),
+                  const Spacer(),
                   LiquidGlassButton(
-                    label: '复制验证码 $otp',
-                    icon: CupertinoIcons.doc_on_clipboard_fill,
+                    label: '回复',
                     compact: true,
-                    filled: true,
-                    accent: p.accentMint,
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: otp));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已复制验证码 $otp')),
-                      );
+                    onPressed: () =>
+                        _showComposeSmsSheet(context, ctrl, initialNumber: sms.number),
+                  ),
+                  const SizedBox(width: 6),
+                  LiquidGlassButton(
+                    label: '删除',
+                    compact: true,
+                    accent: p.accentCoral,
+                    onPressed: () async {
+                      await ctrl.api.deleteSms([sms.id]);
+                      await ctrl.refreshAll();
                     },
                   ),
-                const Spacer(),
-                LiquidGlassButton(
-                  label: '回复',
-                  compact: true,
-                  onPressed: () =>
-                      _showComposeSmsSheet(context, ctrl, initialNumber: sms.number),
-                ),
-                const SizedBox(width: 6),
-                LiquidGlassButton(
-                  label: '删除',
-                  compact: true,
-                  accent: p.accentCoral,
-                  onPressed: () async {
-                    await ctrl.api.deleteSms([sms.id]);
-                    await ctrl.refreshAll();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }).toList();
+                ],
+              ),
+            ],
+          ),
+        );
+      }),
+    ];
+  }
+
+  void _confirmClearAllSms(BuildContext context, RouterController ctrl) {
+    final p = LiquidGlassPalette.of(context);
+    final label = ctrl.smsMemStore == 0 ? 'SIM 卡' : '设备内置';
+    showLiquidGlassSheet(
+      context: context,
+      title: '确认清空 $label 全部短信？',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '此操作将永久删除 CPE 中 $label 储存的所有短信（释放短信存储空间），删除后无法恢复。',
+            style: TextStyle(color: p.textSecondary),
+          ),
+          const SizedBox(height: 16),
+          LiquidGlassButton(
+            label: '确认清空全部已存短信',
+            icon: CupertinoIcons.trash_fill,
+            filled: true,
+            accent: p.accentCoral,
+            onPressed: () async {
+              Navigator.of(context).pop();
+              final ok = await ctrl.api.deleteAllSms(memStore: ctrl.smsMemStore);
+              await ctrl.refreshAll();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(ok ? '已清空 $label 全部短信' : '清空短信部分失败，请重试')),
+                );
+              }
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   List<Widget> _buildBridgeView(

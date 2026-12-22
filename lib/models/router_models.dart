@@ -1,27 +1,166 @@
-/// Data models for ZTE MC801A1 5G CPE (firmware BD_FLYMODEMMC801A1V1.0.0B06+)
+/// Unified data models for Multi-CPE support:
+/// - ZTE MC801A1 5G CPE (goform JSON API)
+/// - Huawei H153-381 / 5G CPE 5s (HiLink XML + SCRAM-SHA256 API)
+
+enum CpeVendor {
+  huaweiH153,
+  zteMc801a1,
+}
+
+extension CpeVendorMeta on CpeVendor {
+  String get displayName => this == CpeVendor.huaweiH153
+      ? '华为 H153-381 (5G CPE 5s)'
+      : '中兴 MC801A1 (5G CPE)';
+
+  String get shortTag => this == CpeVendor.huaweiH153 ? 'Huawei HiLink' : 'ZTE goform';
+
+  String get defaultHost =>
+      this == CpeVendor.huaweiH153 ? '192.168.8.1' : '192.168.100.1';
+
+  String get code => this == CpeVendor.huaweiH153 ? 'huawei_h153' : 'zte_mc801a1';
+
+  static CpeVendor fromCode(String? raw) =>
+      raw == 'zte_mc801a1' ? CpeVendor.zteMc801a1 : CpeVendor.huaweiH153;
+}
 
 class RouterProfile {
+  final String id;
+  final String name;
+  final CpeVendor vendor;
   final String host;
+  final String username;
   final String password;
   final bool demoMode;
 
   const RouterProfile({
-    this.host = '192.168.100.1',
-    this.password = 'admin',
+    this.id = 'huawei-h153',
+    this.name = '华为 5G CPE 5s (H153-381)',
+    this.vendor = CpeVendor.huaweiH153,
+    this.host = '192.168.8.1',
+    this.username = 'admin',
+    this.password = 'cloudflare1.',
     this.demoMode = false,
   });
 
+  static List<RouterProfile> defaultProfiles() => const [
+        RouterProfile(
+          id: 'huawei-h153',
+          name: '华为 5G CPE 5s (H153-381)',
+          vendor: CpeVendor.huaweiH153,
+          host: '192.168.8.1',
+          username: 'admin',
+          password: 'cloudflare1.',
+        ),
+        RouterProfile(
+          id: 'zte-mc801a1',
+          name: '中兴 MC801A1 5G CPE',
+          vendor: CpeVendor.zteMc801a1,
+          host: '192.168.100.1',
+          username: 'admin',
+          password: 'admin',
+        ),
+      ];
+
   String get baseUrl {
-    final cleaned = host.trim().replaceAll(RegExp(r'^https?://'), '').replaceAll(RegExp(r'/$'), '');
+    final cleaned = host
+        .trim()
+        .replaceAll(RegExp(r'^https?://'), '')
+        .replaceAll(RegExp(r'/$'), '');
     return 'http://$cleaned';
   }
 
-  RouterProfile copyWith({String? host, String? password, bool? demoMode}) =>
+  RouterProfile copyWith({
+    String? id,
+    String? name,
+    CpeVendor? vendor,
+    String? host,
+    String? username,
+    String? password,
+    bool? demoMode,
+  }) =>
       RouterProfile(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        vendor: vendor ?? this.vendor,
         host: host ?? this.host,
+        username: username ?? this.username,
         password: password ?? this.password,
         demoMode: demoMode ?? this.demoMode,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'vendor': vendor.code,
+        'host': host,
+        'username': username,
+        'password': password,
+        'demoMode': demoMode,
+      };
+
+  factory RouterProfile.fromJson(Map<String, dynamic> j) => RouterProfile(
+        id: (j['id'] ?? 'profile').toString(),
+        name: (j['name'] ?? '5G CPE').toString(),
+        vendor: CpeVendorMeta.fromCode(j['vendor']?.toString()),
+        host: (j['host'] ?? '192.168.8.1').toString(),
+        username: (j['username'] ?? 'admin').toString(),
+        password: (j['password'] ?? '').toString(),
+        demoMode: j['demoMode'] == true,
+      );
+}
+
+class LoginAuditInfo {
+  final String lastLoginTime;
+  final String lastLoginIp;
+  final String lastLoginState; // e.g. "成功" / "异常" / "0"
+  final String currentClientIp;
+
+  const LoginAuditInfo({
+    this.lastLoginTime = '',
+    this.lastLoginIp = '',
+    this.lastLoginState = '',
+    this.currentClientIp = '',
+  });
+
+  bool get hasData =>
+      lastLoginTime.isNotEmpty ||
+      lastLoginIp.isNotEmpty ||
+      currentClientIp.isNotEmpty;
+}
+
+class SmsStorageInfo {
+  final int localUsed;
+  final int localMax;
+  final int simUsed;
+  final int simMax;
+  final int unreadCount;
+
+  const SmsStorageInfo({
+    this.localUsed = 0,
+    this.localMax = 500,
+    this.simUsed = 0,
+    this.simMax = 0,
+    this.unreadCount = 0,
+  });
+
+  double get localUsageRatio =>
+      localMax > 0 ? (localUsed / localMax).clamp(0.0, 1.0) : 0.0;
+}
+
+class DhcpStaticLease {
+  final String id;
+  final String hostname;
+  final String mac;
+  final String ip;
+  final bool enabled;
+
+  const DhcpStaticLease({
+    required this.id,
+    required this.hostname,
+    required this.mac,
+    required this.ip,
+    this.enabled = true,
+  });
 }
 
 class CaScellInfo {
@@ -74,7 +213,7 @@ class RouterTelemetry {
   final String nr5gChannel;
   final String nr5gCellIdHex;
 
-  // Band Locks & DNS (j0sp0r)
+  // Band Locks & DNS
   final String lteBandLockHex;
   final String nr5gNsaBandLock;
   final String nr5gSaBandLock;
@@ -115,7 +254,7 @@ class RouterTelemetry {
   final String imsi;
   final String macAddress;
 
-  // Wi-Fi & Status counters
+  // Wi-Fi, SMS Storage, Login Audit & Status counters
   final bool wifiEnabled;
   final int connectedDevicesCount;
   final int smsUnreadCount;
@@ -123,10 +262,12 @@ class RouterTelemetry {
   final bool antExternalEnabled;
   final bool thermalControlEnabled;
   final bool watchdogEnabled;
+  final SmsStorageInfo smsStorage;
+  final LoginAuditInfo loginAudit;
 
   const RouterTelemetry({
     this.networkType = 'SA',
-    this.provider = 'China Telecom',
+    this.provider = '中国电信',
     this.pppStatus = 'ppp_connected',
     this.wanIp = '',
     this.wanIpv6 = '',
@@ -181,8 +322,8 @@ class RouterTelemetry {
     this.tempWifi = '',
     this.thermPaLevel = '0',
     this.thermTjLevel = '0',
-    this.modelName = 'MC801A1',
-    this.firmwareVersion = 'BD_FLYMODEMMC801A1V1.0.0B06',
+    this.modelName = 'H153-381',
+    this.firmwareVersion = '',
     this.crVersion = '',
     this.hardwareVersion = '',
     this.webVersion = '',
@@ -196,6 +337,8 @@ class RouterTelemetry {
     this.antExternalEnabled = false,
     this.thermalControlEnabled = true,
     this.watchdogEnabled = false,
+    this.smsStorage = const SmsStorageInfo(),
+    this.loginAudit = const LoginAuditInfo(),
   });
 
   bool get isConnected =>
@@ -213,7 +356,7 @@ class RouterTelemetry {
     return count;
   }
 
-  /// Decodes gNodeB / eNodeB and Sector from hex cell_id (exact j0sp0r math).
+  /// Decodes gNodeB / eNodeB and Sector from hex cell_id.
   ({String nodeType, String nodeId, String sector}) get decodedCell {
     if (networkType == 'SA' && nr5gCellIdHex.isNotEmpty) {
       final id = int.tryParse(nr5gCellIdHex, radix: 16);
@@ -297,8 +440,8 @@ class PhonebookContact {
   final String homePhone;
   final String officePhone;
   final String email;
-  final String group; // common, family, friend, colleague
-  final int location; // 1=device, 0=SIM
+  final String group;
+  final int location;
 
   const PhonebookContact({
     required this.index,
@@ -318,6 +461,10 @@ class ConnectedDevice {
   final String hostname;
   final String interfaceType; // 2.4GHz, 5GHz, Guest, LAN
   final bool blocked;
+  final bool isOnline;
+  final String addressSource; // DHCP / Static
+  final int leaseTimeSeconds;
+  final String brand;
 
   const ConnectedDevice({
     required this.mac,
@@ -325,6 +472,10 @@ class ConnectedDevice {
     required this.hostname,
     this.interfaceType = 'Wi-Fi',
     this.blocked = false,
+    this.isOnline = true,
+    this.addressSource = 'DHCP',
+    this.leaseTimeSeconds = 0,
+    this.brand = '',
   });
 }
 
@@ -334,7 +485,7 @@ class WifiAccessPointConfig {
   final bool enabled;
   final String ssid;
   final String password;
-  final String authMode; // OPEN, WPA2PSK, WPAPSKWPA2PSK, WPA2PSKWPA3PSK
+  final String authMode;
   final bool broadcastHidden;
   final bool apIsolate;
   final int maxStations;
@@ -347,12 +498,12 @@ class WifiAccessPointConfig {
     required this.chipIndex,
     required this.apIndex,
     this.enabled = true,
-    this.ssid = 'ZTE_5G_MC801A1',
+    this.ssid = '5G_CPE_WiFi',
     this.password = '',
     this.authMode = 'WPAPSKWPA2PSK',
     this.broadcastHidden = false,
     this.apIsolate = false,
-    this.maxStations = 22,
+    this.maxStations = 32,
     this.channel = '0',
     this.bandwidth = '80',
     this.wirelessMode = '8',
@@ -371,11 +522,11 @@ class LanConfig {
   final String tcpMss;
 
   const LanConfig({
-    this.ipAddress = '192.168.100.1',
+    this.ipAddress = '192.168.8.1',
     this.subnetMask = '255.255.255.0',
     this.dhcpEnabled = true,
-    this.dhcpStart = '192.168.100.100',
-    this.dhcpEnd = '192.168.100.200',
+    this.dhcpStart = '192.168.8.2',
+    this.dhcpEnd = '192.168.8.254',
     this.dhcpLeaseHours = '24',
     this.mtu = '1500',
     this.tcpMss = '1460',
@@ -387,7 +538,7 @@ class PortForwardRule {
   final String ipAddress;
   final String portStart;
   final String portEnd;
-  final String protocol; // TCP&UDP, TCP, UDP
+  final String protocol;
   final String comment;
 
   const PortForwardRule({
@@ -423,7 +574,7 @@ class FirewallState {
 }
 
 class VpnConfig {
-  final String vpnType; // PPTP, L2TP, L2TPV3, GRE, IPSEC
+  final String vpnType;
   final String serverIp;
   final String account;
   final String password;
@@ -445,11 +596,11 @@ class VpnConfig {
 class SmsBridgeChannel {
   final String id;
   final String name;
-  final String type; // telegram, bark, serverchan, pushplus, dingtalk, feishu, wecom, webhook
+  final String type;
   final bool enabled;
-  final String endpoint; // URL or Bot Token
-  final String target; // Chat ID or Device Key or Secret
-  final String keywordFilter; // comma-separated keywords, empty = all
+  final String endpoint;
+  final String target;
+  final String keywordFilter;
 
   const SmsBridgeChannel({
     required this.id,
