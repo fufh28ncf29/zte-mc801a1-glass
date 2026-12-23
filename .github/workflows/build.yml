@@ -62,7 +62,7 @@ jobs:
 
   build-ios:
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
