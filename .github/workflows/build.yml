@@ -4,6 +4,16 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'macOS runner label for iOS IPA build'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-26
+          - macos-15
 
 jobs:
   verify:
@@ -62,7 +72,7 @@ jobs:
 
   build-ios:
     needs: verify
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
