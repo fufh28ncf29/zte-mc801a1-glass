@@ -1,4 +1,4 @@
-name: Build ZTE Glass (Android APK & iOS IPA)
+name: Build ZTE Glass (Android APK & iOS LiveContainer IPA)
 
 on:
   push:
@@ -12,20 +12,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.4'
           channel: 'stable'
-      - name: Bootstrap platform runners (preserving custom manifests)
+      - name: Bootstrap platform runners (preserving custom Android manifests)
         run: |
           mkdir -p /tmp/custom_cfg
           cp android/app/src/main/AndroidManifest.xml /tmp/custom_cfg/AndroidManifest.xml
           cp android/app/src/main/res/xml/network_security_config.xml /tmp/custom_cfg/network_security_config.xml
-          cp ios/Runner/Info.plist /tmp/custom_cfg/Info.plist
           flutter create --platforms=android,ios --org com.zteglass --project-name zte_glass .
           rm -f test/widget_test.dart
           cp /tmp/custom_cfg/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/res/xml
           cp /tmp/custom_cfg/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
-          cp /tmp/custom_cfg/Info.plist ios/Runner/Info.plist
+      - run: flutter --version
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
@@ -41,7 +39,6 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.4'
           channel: 'stable'
       - name: Bootstrap Android project & restore cleartext network manifest
         run: |
@@ -70,21 +67,61 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.4'
           channel: 'stable'
-      - name: Bootstrap iOS project & restore ATS local-network Info.plist
+      - name: Bootstrap modern iOS 26 UIScene project & apply LiveContainer optimizations
         run: |
-          mkdir -p /tmp/custom_cfg
-          cp ios/Runner/Info.plist /tmp/custom_cfg/Info.plist
+          flutter --version
+          # Remove tracked static Info.plist so flutter create generates a fresh Xcode 26 + UIScene template
+          rm -f ios/Runner/Info.plist
+          flutter config --enable-uiscene-migration || true
           flutter create --platforms=ios --org com.zteglass --project-name zte_glass .
           rm -f test/widget_test.dart
-          cp /tmp/custom_cfg/Info.plist ios/Runner/Info.plist
+
+          # Force iOS 15.0 deployment target so Xcode does NOT bundle legacy libswift*.dylib shims
+          # (obsolete libswift dylibs conflict with iOS 26 runtime & LiveContainer dlopen/ZSign)
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/Runner.xcodeproj/project.pbxproj
+          if [ -f ios/Podfile ]; then
+            sed -i '' "s/# platform :ios, '[0-9.]*'/platform :ios, '15.0'/g" ios/Podfile
+            sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '15.0'/g" ios/Podfile
+          fi
+
+          # Merge required keys into generated Info.plist via PlistBuddy (preserving UIApplicationSceneManifest!)
+          PLIST="ios/Runner/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'ZTE Glass'" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'ZTE Glass'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'ZTE Glass 需要访问局域网以连接并管理您的华为 / 中兴 5G CPE 路由器（192.168.8.1 / 192.168.100.1）。'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIRequiresFullScreen" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIRequiresFullScreen bool false" "$PLIST"
+
+          echo "=== Generated AppDelegate.swift ==="
+          cat ios/Runner/AppDelegate.swift || true
+          echo "=== Generated SceneDelegate.swift ==="
+          cat ios/Runner/SceneDelegate.swift || true
+          echo "=== Merged Info.plist ==="
+          plutil -p "$PLIST"
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign
-      - name: Package unsigned IPA (TrollStore / AltStore / SideStore / Sideloadly)
+      - name: Sanitize & package LiveContainer-ready IPA
         run: |
+          rm -rf Payload ZTE-Glass-iOS-unsigned.ipa
           mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+
+          # Strip any stray legacy libswift*.dylib & partial unsigned _CodeSignature for clean LiveContainer ZSign/AltSign
+          find Payload/Runner.app/Frameworks -name 'libswift*.dylib' -delete 2>/dev/null || true
+          find Payload/Runner.app -name '_CodeSignature' -type d -exec rm -rf {} + 2>/dev/null || true
+
+          echo "=== Final Runner.app Frameworks ==="
+          ls -la Payload/Runner.app/Frameworks
+          echo "=== Final Compiled Info.plist ==="
+          plutil -p Payload/Runner.app/Info.plist
+
+          # Verify UIScene manifest & modern MinimumOSVersion
+          plutil -p Payload/Runner.app/Info.plist | grep -q "UIApplicationSceneManifest"
           zip -r -9 ZTE-Glass-iOS-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:

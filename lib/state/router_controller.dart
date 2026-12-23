@@ -72,9 +72,17 @@ class RouterController extends ChangeNotifier {
       ? HuaweiHilinkClient(profile: p)
       : ZteApiClient(profile: p);
 
+  Future<SharedPreferences?> _safePrefs() async {
+    try {
+      return await SharedPreferences.getInstance();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> init() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedProfiles = prefs.getString('cpe_profiles_v2');
+    final prefs = await _safePrefs();
+    final savedProfiles = prefs?.getString('cpe_profiles_v2');
     if (savedProfiles != null) {
       try {
         final raw = jsonDecode(savedProfiles) as List<dynamic>;
@@ -85,25 +93,27 @@ class RouterController extends ChangeNotifier {
       } catch (_) {}
     }
 
-    activeProfileId = prefs.getString('cpe_active_profile_id') ?? profiles.first.id;
+    activeProfileId = prefs?.getString('cpe_active_profile_id') ?? profiles.first.id;
     api = _createClient(activeProfile);
 
-    final darkPref = prefs.getString('theme_mode') ?? 'dark';
+    final darkPref = prefs?.getString('theme_mode') ?? 'dark';
     themeMode = darkPref == 'light' ? ThemeMode.light : ThemeMode.dark;
 
-    bridgeEnabled = prefs.getBool('bridge_enabled') ?? false;
-    bridgePollSeconds = prefs.getInt('bridge_poll_sec') ?? 15;
-    final savedChannels = prefs.getString('bridge_channels');
+    bridgeEnabled = prefs?.getBool('bridge_enabled') ?? false;
+    bridgePollSeconds = prefs?.getInt('bridge_poll_sec') ?? 15;
+    final savedChannels = prefs?.getString('bridge_channels');
     if (savedChannels != null) {
-      final list = jsonDecode(savedChannels) as List<dynamic>;
-      bridgeChannels = list
-          .map((e) => SmsBridgeChannel.fromJson(e as Map<String, dynamic>))
-          .toList();
+      try {
+        final list = jsonDecode(savedChannels) as List<dynamic>;
+        bridgeChannels = list
+            .map((e) => SmsBridgeChannel.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {}
     }
-    _forwardedSmsIds.addAll(prefs.getStringList('forwarded_sms_ids') ?? []);
+    _forwardedSmsIds.addAll(prefs?.getStringList('forwarded_sms_ids') ?? []);
 
-    _cachedLastLoginTime = prefs.getString('last_login_time_$activeProfileId') ?? '';
-    _cachedLastLoginIp = prefs.getString('last_login_ip_$activeProfileId') ?? '';
+    _cachedLastLoginTime = prefs?.getString('last_login_time_$activeProfileId') ?? '';
+    _cachedLastLoginIp = prefs?.getString('last_login_ip_$activeProfileId') ?? '';
 
     await trafficHistory.load();
     initialized = true;
@@ -113,7 +123,8 @@ class RouterController extends ChangeNotifier {
   }
 
   Future<void> _persistProfiles() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _safePrefs();
+    if (prefs == null) return;
     await prefs.setString(
       'cpe_profiles_v2',
       jsonEncode(profiles.map((p) => p.toJson()).toList()),
@@ -133,9 +144,9 @@ class RouterController extends ChangeNotifier {
     downloadHistory.fillRange(0, downloadHistory.length, 0);
     uploadHistory.fillRange(0, uploadHistory.length, 0);
 
-    final prefs = await SharedPreferences.getInstance();
-    _cachedLastLoginTime = prefs.getString('last_login_time_$activeProfileId') ?? '';
-    _cachedLastLoginIp = prefs.getString('last_login_ip_$activeProfileId') ?? '';
+    final prefs = await _safePrefs();
+    _cachedLastLoginTime = prefs?.getString('last_login_time_$activeProfileId') ?? '';
+    _cachedLastLoginIp = prefs?.getString('last_login_ip_$activeProfileId') ?? '';
     await _persistProfiles();
     notifyListeners();
     return connectAndRefresh();
@@ -167,8 +178,8 @@ class RouterController extends ChangeNotifier {
 
   Future<void> toggleTheme() async {
     themeMode = themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('theme_mode', themeMode == ThemeMode.dark ? 'dark' : 'light');
+    final prefs = await _safePrefs();
+    await prefs?.setString('theme_mode', themeMode == ThemeMode.dark ? 'dark' : 'light');
     notifyListeners();
   }
 
@@ -188,14 +199,14 @@ class RouterController extends ChangeNotifier {
     await refreshAll();
 
     // Persist local login audit snapshot for next session reference (especially useful on ZTE)
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _safePrefs();
     final nowStr = DateTime.now().toString().substring(0, 19);
     final clientIp = telemetry.loginAudit.currentClientIp.isNotEmpty
         ? telemetry.loginAudit.currentClientIp
         : telemetry.loginAudit.lastLoginIp;
-    await prefs.setString('last_login_time_$activeProfileId', nowStr);
+    await prefs?.setString('last_login_time_$activeProfileId', nowStr);
     if (clientIp.isNotEmpty) {
-      await prefs.setString('last_login_ip_$activeProfileId', clientIp);
+      await prefs?.setString('last_login_ip_$activeProfileId', clientIp);
     }
 
     _startPolling();
@@ -387,14 +398,14 @@ class RouterController extends ChangeNotifier {
 
   Future<void> setBridgeEnabled(bool enabled) async {
     bridgeEnabled = enabled;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('bridge_enabled', enabled);
+    final prefs = await _safePrefs();
+    await prefs?.setBool('bridge_enabled', enabled);
     if (enabled) {
       if (_forwardedSmsIds.isEmpty) {
         for (final m in smsMessages) {
           _forwardedSmsIds.add(m.id);
         }
-        await prefs.setStringList('forwarded_sms_ids', _forwardedSmsIds.toList());
+        await prefs?.setStringList('forwarded_sms_ids', _forwardedSmsIds.toList());
       }
       _startPolling();
     }
@@ -419,8 +430,8 @@ class RouterController extends ChangeNotifier {
   }
 
   Future<void> _persistBridgeChannels() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    final prefs = await _safePrefs();
+    await prefs?.setString(
       'bridge_channels',
       jsonEncode(bridgeChannels.map((c) => c.toJson()).toList()),
     );
@@ -451,8 +462,8 @@ class RouterController extends ChangeNotifier {
         _forwardedSmsIds.add(msg.id);
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList('forwarded_sms_ids', _forwardedSmsIds.toList());
+      final prefs = await _safePrefs();
+      await prefs?.setStringList('forwarded_sms_ids', _forwardedSmsIds.toList());
       notifyListeners();
     } catch (_) {}
   }

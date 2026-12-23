@@ -54,27 +54,29 @@ class TrafficHistoryService {
   DateTime _lastPersist = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final rawH = prefs.getString(_hourlyKey);
-    if (rawH != null) {
-      for (final item in (jsonDecode(rawH) as List<dynamic>)) {
-        final b = TrafficBucket.fromJson(item as Map<String, dynamic>);
-        _hourly[b.key] = b;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawH = prefs.getString(_hourlyKey);
+      if (rawH != null) {
+        for (final item in (jsonDecode(rawH) as List<dynamic>)) {
+          final b = TrafficBucket.fromJson(item as Map<String, dynamic>);
+          _hourly[b.key] = b;
+        }
       }
-    }
-    final rawD = prefs.getString(_dailyKey);
-    if (rawD != null) {
-      for (final item in (jsonDecode(rawD) as List<dynamic>)) {
-        final b = TrafficBucket.fromJson(item as Map<String, dynamic>);
-        _daily[b.key] = b;
+      final rawD = prefs.getString(_dailyKey);
+      if (rawD != null) {
+        for (final item in (jsonDecode(rawD) as List<dynamic>)) {
+          final b = TrafficBucket.fromJson(item as Map<String, dynamic>);
+          _daily[b.key] = b;
+        }
       }
-    }
-    final anchor = prefs.getString(_lastAnchorKey);
-    if (anchor != null) {
-      final map = jsonDecode(anchor) as Map<String, dynamic>;
-      _lastMonthlyRx = (map['rx'] as num?)?.toInt();
-      _lastMonthlyTx = (map['tx'] as num?)?.toInt();
-    }
+      final anchor = prefs.getString(_lastAnchorKey);
+      if (anchor != null) {
+        final map = jsonDecode(anchor) as Map<String, dynamic>;
+        _lastMonthlyRx = (map['rx'] as num?)?.toInt();
+        _lastMonthlyTx = (map['tx'] as num?)?.toInt();
+      }
+    } catch (_) {}
   }
 
   /// Records a live telemetry sample and updates current hour & day buckets.
@@ -193,21 +195,23 @@ class TrafficHistoryService {
       _daily.remove(dKeys.removeAt(0));
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _hourlyKey,
-      jsonEncode(_hourly.values.map((e) => e.toJson()).toList()),
-    );
-    await prefs.setString(
-      _dailyKey,
-      jsonEncode(_daily.values.map((e) => e.toJson()).toList()),
-    );
-    if (_lastMonthlyRx != null && _lastMonthlyTx != null) {
+    try {
+      final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
-        _lastAnchorKey,
-        jsonEncode({'rx': _lastMonthlyRx, 'tx': _lastMonthlyTx}),
+        _hourlyKey,
+        jsonEncode(_hourly.values.map((e) => e.toJson()).toList()),
       );
-    }
+      await prefs.setString(
+        _dailyKey,
+        jsonEncode(_daily.values.map((e) => e.toJson()).toList()),
+      );
+      if (_lastMonthlyRx != null && _lastMonthlyTx != null) {
+        await prefs.setString(
+          _lastAnchorKey,
+          jsonEncode({'rx': _lastMonthlyRx, 'tx': _lastMonthlyTx}),
+        );
+      }
+    } catch (_) {}
   }
 
   bool _demoSeeded = false;

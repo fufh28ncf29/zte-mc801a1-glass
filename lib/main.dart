@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,17 +15,57 @@ import 'widgets/adaptive_glass_layout.dart';
 import 'widgets/liquid_glass.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    systemNavigationBarColor: Colors.transparent,
-  ));
-  runApp(
-    ChangeNotifierProvider(
-      create: (_) => RouterController()..init(),
-      child: const ZteGlassApp(),
-    ),
+  runZonedGuarded(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+
+      // Never show an opaque black/grey box on unexpected widget errors in release/LiveContainer
+      ErrorWidget.builder = (FlutterErrorDetails details) {
+        return Material(
+          color: const Color(0xFF0A1224),
+          child: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'ZTE Glass 界面渲染提示:\n${details.exceptionAsString()}',
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ),
+            ),
+          ),
+        );
+      };
+
+      FlutterError.onError = (FlutterErrorDetails details) {
+        FlutterError.presentError(details);
+      };
+
+      // Edge-to-edge UI (guarded for LiveContainer / iOS 26 scene transitions)
+      try {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+        ));
+      } catch (_) {}
+
+      final controller = RouterController();
+      runApp(
+        ChangeNotifierProvider.value(
+          value: controller,
+          child: const ZteGlassApp(),
+        ),
+      );
+
+      // Defer storage & network boot until after first frame paints cleanly
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.init();
+      });
+    },
+    (Object error, StackTrace stack) {
+      debugPrint('ZTE Glass uncaught error: $error');
+    },
   );
 }
 
@@ -35,7 +76,7 @@ class ZteGlassApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctrl = context.watch<RouterController>();
     return MaterialApp(
-      title: 'ZTE Glass · MC801A1',
+      title: 'ZTE Glass · 5G CPE',
       debugShowCheckedModeBanner: false,
       themeMode: ctrl.themeMode,
       theme: LiquidGlassPalette.light.toThemeData(),

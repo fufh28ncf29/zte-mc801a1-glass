@@ -48,7 +48,8 @@
 2. 打开仓库的 **Actions** 页面，等待 **Build ZTE Glass (Android APK & iOS IPA)** 自动完成。
 3. 在 **Artifacts** 中直接下载：
    - **`ZTE-Glass-Android-APK`**：`app-arm64-v8a-release.apk` / 通用 `app-release.apk`，直接安装到安卓手机。
-   - **`ZTE-Glass-iOS-IPA`**：`ZTE-Glass-iOS-unsigned.ipa`，可通过 **TrollStore（巨魔）**、**AltStore**、**SideStore** 或 **Sideloadly** 安装到 iPhone / iPad。
+   - **`ZTE-Glass-iOS-IPA`**：`ZTE-Glass-iOS-unsigned.ipa`，已针对 **LiveContainer** 与 **iOS 26（iPhone / iPhone Duo / iPad mini 8）** 深度优化（原生 `UIScene / FlutterSceneDelegate` 生命周期、`MinimumOSVersion 15.0` 零冗余 `libswift*.dylib`、清理残留 `_CodeSignature` 以兼容 ZSign / AltSign），支持 **LiveContainer**、**TrollStore**、**AltStore**、**SideStore** 与 **Sideloadly**。
+     - **LiveContainer 推荐设置**：导入后如使用默认模式，建议使用 **ZSign** 签名器（LiveContainer 3.1+ 默认），无需开启旧版 Fix Black Screen；同时原生支持 LiveContainer 多任务窗口与 iPad mini 8 分屏。
 
 ### 3. 本地编译（如已安装 Flutter 3.24+）
 ```bash

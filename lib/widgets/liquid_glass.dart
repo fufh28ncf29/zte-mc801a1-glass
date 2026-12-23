@@ -189,7 +189,9 @@ class _LiquidGlassCardState extends State<LiquidGlassCard> {
           borderRadius: radius,
           child: BackdropFilter(
             filter: ImageFilter.blur(
-                sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
+              sigmaX: widget.blurSigma.clamp(0, 18),
+              sigmaY: widget.blurSigma.clamp(0, 18),
+            ),
             child: CustomPaint(
               foregroundPainter: _SpecularRimPainter(
                 borderRadius: widget.borderRadius,
@@ -325,76 +327,70 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
         curve: Curves.easeOutCubic,
         child: Opacity(
           opacity: enabled ? 1.0 : 0.45,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(widget.compact ? 14 : 18),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.compact ? 12 : 16,
-                  vertical: widget.compact ? 8 : 12,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(widget.compact ? 14 : 18),
-                  gradient: widget.filled
-                      ? LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            accent.withOpacity(0.92),
-                            accent.withOpacity(0.68),
-                          ],
-                        )
-                      : LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            accent.withOpacity(p.isDark ? 0.24 : 0.16),
-                            accent.withOpacity(p.isDark ? 0.10 : 0.08),
-                          ],
-                        ),
-                  border: Border.all(
-                    color: widget.filled
-                        ? Colors.white.withOpacity(0.42)
-                        : accent.withOpacity(0.45),
-                    width: 1,
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 12 : 16,
+              vertical: widget.compact ? 8 : 12,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.compact ? 14 : 18),
+              gradient: widget.filled
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        accent.withOpacity(0.92),
+                        accent.withOpacity(0.68),
+                      ],
+                    )
+                  : LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        accent.withOpacity(p.isDark ? 0.24 : 0.16),
+                        accent.withOpacity(p.isDark ? 0.10 : 0.08),
+                      ],
+                    ),
+              border: Border.all(
+                color: widget.filled
+                    ? Colors.white.withOpacity(0.42)
+                    : accent.withOpacity(0.45),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.loading)
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: widget.filled ? Colors.white : accent,
+                    ),
+                  )
+                else if (widget.icon != null)
+                  Icon(
+                    widget.icon,
+                    size: widget.compact ? 15 : 17,
+                    color: widget.filled ? Colors.white : (p.isDark ? Colors.white : accent),
+                  ),
+                if (widget.icon != null || widget.loading)
+                  const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: widget.compact ? 12.5 : 14,
+                      fontWeight: FontWeight.w600,
+                      color: widget.filled ? Colors.white : p.textPrimary,
+                    ),
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (widget.loading)
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: widget.filled ? Colors.white : accent,
-                        ),
-                      )
-                    else if (widget.icon != null)
-                      Icon(
-                        widget.icon,
-                        size: widget.compact ? 15 : 17,
-                        color: widget.filled ? Colors.white : (p.isDark ? Colors.white : accent),
-                      ),
-                    if (widget.icon != null || widget.loading)
-                      const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        widget.label,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: widget.compact ? 12.5 : 14,
-                          fontWeight: FontWeight.w600,
-                          color: widget.filled ? Colors.white : p.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
         ),
