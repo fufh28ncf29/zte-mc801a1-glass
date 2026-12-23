@@ -15,11 +15,11 @@ class ZteApiClient implements CpeClient {
   static const Duration _requestTimeout = Duration(seconds: 15);
 
   static http.Client _createDirectHttpClient() {
-    final io = HttpClient()
-      ..findProxy = (_) => 'DIRECT'
-      ..maxConnectionsPerHost = 2
-      ..connectionTimeout = const Duration(seconds: 12)
-      ..idleTimeout = const Duration(seconds: 4);
+    final io = HttpClient();
+    io.findProxy = (_) => 'DIRECT';
+    io.maxConnectionsPerHost = 2;
+    io.connectionTimeout = const Duration(seconds: 12);
+    io.idleTimeout = const Duration(seconds: 4);
     return IOClient(io);
   }
 

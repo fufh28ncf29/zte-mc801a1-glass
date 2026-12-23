@@ -26,11 +26,11 @@ class HuaweiHilinkClient implements CpeClient {
   /// and limiting to 1 socket per host so Huawei H153-381's single-threaded
   /// embedded httpd never stalls or scrambles concurrent responses.
   static http.Client _createDirectHttpClient() {
-    final io = HttpClient()
-      ..findProxy = (_) => 'DIRECT'
-      ..maxConnectionsPerHost = 1
-      ..connectionTimeout = const Duration(seconds: 12)
-      ..idleTimeout = const Duration(seconds: 4);
+    final io = HttpClient();
+    io.findProxy = (_) => 'DIRECT';
+    io.maxConnectionsPerHost = 1;
+    io.connectionTimeout = const Duration(seconds: 12);
+    io.idleTimeout = const Duration(seconds: 4);
     return IOClient(io);
   }
 
@@ -389,7 +389,7 @@ class HuaweiHilinkClient implements CpeClient {
       final err = xmlErrorCode(xml);
       if (err == '125003' && retryCsrf) {
         await _initSessionAndTokensRaw();
-        return _postXmlRaw(endpoint, innerXml, retryCsrf: false);
+        return await _postXmlRaw(endpoint, innerXml, retryCsrf: false);
       }
       return xml;
     } on TimeoutException {
