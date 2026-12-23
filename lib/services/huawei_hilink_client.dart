@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import '../models/router_models.dart';
 import 'cpe_client.dart';
 
@@ -17,10 +20,41 @@ class HuaweiHilinkClient implements CpeClient {
   @override
   RouterProfile profile;
 
-  final http.Client _http = http.Client();
+  static const Duration _requestTimeout = Duration(seconds: 15);
+
+  /// Direct LAN HTTP client bypassing OS VPN/Clash/Shadowrocket HTTP proxies
+  /// and limiting to 1 socket per host so Huawei H153-381's single-threaded
+  /// embedded httpd never stalls or scrambles concurrent responses.
+  static http.Client _createDirectHttpClient() {
+    final io = HttpClient()
+      ..findProxy = (_) => 'DIRECT'
+      ..maxConnectionsPerHost = 1
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..idleTimeout = const Duration(seconds: 4);
+    return IOClient(io);
+  }
+
+  final http.Client _http = _createDirectHttpClient();
   String _cookieHeader = '';
   final Queue<String> _csrfTokens = Queue<String>();
   bool _loggedIn = false;
+  Future<void> _serialTail = Future<void>.value();
+
+  /// Enforces strict 1-in-flight-request serialization against Huawei HiLink.
+  /// Live benchmarks on H153-381 proved 10 concurrent GETs stall >8s and drop/mix
+  /// bodies, whereas sequential requests complete in ~260ms total.
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final prev = _serialTail;
+    _serialTail = prev.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   // Demo state for offline preview
   bool _demoDataOn = true;
@@ -253,76 +287,122 @@ class HuaweiHilinkClient implements CpeClient {
     }
   }
 
-  Future<void> _initSessionAndTokens() async {
+  String _timeoutHint(String path) =>
+      '请求 ${profile.host}$path 超时 (${_requestTimeout.inSeconds}s)。请确认已连接华为 CPE Wi-Fi、已允许 iOS「本地网络」权限，且代理/VPN 已绕过 ${profile.host}';
+
+  Future<void> _initSessionAndTokensRaw() async {
     _csrfTokens.clear();
-    final homeRes = await _http
-        .get(Uri.parse('${profile.baseUrl}/'),
-            headers: {if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader})
-        .timeout(const Duration(seconds: 8));
-    _captureResponseHeaders(homeRes);
-    final html = utf8.decode(homeRes.bodyBytes, allowMalformed: true);
-    for (final m in RegExp(r'name="csrf_token"\s+content="([^"]+)"').allMatches(html)) {
-      final t = m.group(1);
-      if (t != null && t.isNotEmpty) _csrfTokens.add(t);
-    }
-
-    if (_csrfTokens.isEmpty) {
-      final tokRes = await _http
-          .get(Uri.parse('${profile.baseUrl}/api/webserver/SesTokInfo'),
-              headers: {if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader})
-          .timeout(const Duration(seconds: 8));
-      _captureResponseHeaders(tokRes);
-      final xml = utf8.decode(tokRes.bodyBytes, allowMalformed: true);
-      final ses = xmlTag(xml, 'SesInfo');
-      final tok = xmlTag(xml, 'TokInfo');
-      if (ses.isNotEmpty) {
-        _cookieHeader = ses.contains('=') ? ses : 'SessionID=$ses';
+    try {
+      final homeRes = await _http
+          .get(
+            Uri.parse('${profile.baseUrl}/'),
+            headers: {if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader},
+          )
+          .timeout(_requestTimeout);
+      _captureResponseHeaders(homeRes);
+      final html = utf8.decode(homeRes.bodyBytes, allowMalformed: true);
+      for (final m in RegExp(r'name="csrf_token"\s+content="([^"]+)"').allMatches(html)) {
+        final t = m.group(1);
+        if (t != null && t.isNotEmpty) _csrfTokens.add(t);
       }
-      if (tok.isNotEmpty) _csrfTokens.add(tok);
+    } on TimeoutException {
+      throw Exception(_timeoutHint('/'));
+    }
+
+    if (_csrfTokens.isEmpty) {
+      try {
+        final tokRes = await _http
+            .get(
+              Uri.parse('${profile.baseUrl}/api/webserver/SesTokInfo'),
+              headers: {if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader},
+            )
+            .timeout(_requestTimeout);
+        _captureResponseHeaders(tokRes);
+        final xml = utf8.decode(tokRes.bodyBytes, allowMalformed: true);
+        final ses = xmlTag(xml, 'SesInfo');
+        final tok = xmlTag(xml, 'TokInfo');
+        if (ses.isNotEmpty) {
+          _cookieHeader = ses.contains('=') ? ses : 'SessionID=$ses';
+        }
+        if (tok.isNotEmpty) _csrfTokens.add(tok);
+      } on TimeoutException {
+        throw Exception(_timeoutHint('/api/webserver/SesTokInfo'));
+      }
     }
   }
 
-  Future<String> _getXml(String endpoint) async {
-    final res = await _http
-        .get(
-          Uri.parse('${profile.baseUrl}/api/$endpoint'),
-          headers: {
-            if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader,
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-        )
-        .timeout(const Duration(seconds: 8));
-    _captureResponseHeaders(res);
-    return utf8.decode(res.bodyBytes, allowMalformed: true);
+  Future<void> _initSessionAndTokens() => _serialized(_initSessionAndTokensRaw);
+
+  Future<String> _getXmlRaw(String endpoint) async {
+    try {
+      final res = await _http
+          .get(
+            Uri.parse('${profile.baseUrl}/api/$endpoint'),
+            headers: {
+              if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader,
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+          )
+          .timeout(_requestTimeout);
+      _captureResponseHeaders(res);
+      return utf8.decode(res.bodyBytes, allowMalformed: true);
+    } on TimeoutException {
+      throw Exception(_timeoutHint('/api/$endpoint'));
+    }
   }
 
-  Future<String> _postXml(String endpoint, String innerXml, {bool retryCsrf = true}) async {
+  Future<String> _getXml(String endpoint) => _serialized(() => _getXmlRaw(endpoint));
+
+  Future<String> _getXmlOptional(String endpoint) async {
+    try {
+      return await _getXml(endpoint);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<String> _postXmlRaw(
+    String endpoint,
+    String innerXml, {
+    bool retryCsrf = true,
+  }) async {
     if (_csrfTokens.isEmpty) {
-      await _initSessionAndTokens();
+      await _initSessionAndTokensRaw();
     }
     final token = _csrfTokens.isNotEmpty ? _csrfTokens.removeFirst() : '';
     final body = '<?xml version="1.0" encoding="UTF-8"?><request>$innerXml</request>';
-    final res = await _http
-        .post(
-          Uri.parse('${profile.baseUrl}/api/$endpoint'),
-          headers: {
-            if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader,
-            if (token.isNotEmpty) '__RequestVerificationToken': token,
-            'Content-Type': 'application/xml; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: body,
-        )
-        .timeout(const Duration(seconds: 10));
-    _captureResponseHeaders(res);
-    final xml = utf8.decode(res.bodyBytes, allowMalformed: true);
-    final err = xmlErrorCode(xml);
-    if (err == '125003' && retryCsrf) {
-      await _initSessionAndTokens();
-      return _postXml(endpoint, innerXml, retryCsrf: false);
+    try {
+      final res = await _http
+          .post(
+            Uri.parse('${profile.baseUrl}/api/$endpoint'),
+            headers: {
+              if (_cookieHeader.isNotEmpty) 'Cookie': _cookieHeader,
+              if (token.isNotEmpty) '__RequestVerificationToken': token,
+              'Content-Type': 'application/xml; charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: body,
+          )
+          .timeout(_requestTimeout);
+      _captureResponseHeaders(res);
+      final xml = utf8.decode(res.bodyBytes, allowMalformed: true);
+      final err = xmlErrorCode(xml);
+      if (err == '125003' && retryCsrf) {
+        await _initSessionAndTokensRaw();
+        return _postXmlRaw(endpoint, innerXml, retryCsrf: false);
+      }
+      return xml;
+    } on TimeoutException {
+      throw Exception(_timeoutHint('/api/$endpoint'));
     }
-    return xml;
   }
+
+  Future<String> _postXml(
+    String endpoint,
+    String innerXml, {
+    bool retryCsrf = true,
+  }) =>
+      _serialized(() => _postXmlRaw(endpoint, innerXml, retryCsrf: retryCsrf));
 
   String _randomHex(int byteLen) {
     final rng = math.Random.secure();
@@ -409,7 +489,8 @@ class HuaweiHilinkClient implements CpeClient {
       return (ok: false, message: _mapHuaweiLoginError(xmlErrorCode(resXml) ?? 'fail'));
     } catch (e) {
       _loggedIn = false;
-      return (ok: false, message: '无法连接 ${profile.host}: $e');
+      final clean = e.toString().replaceFirst('Exception: ', '');
+      return (ok: false, message: '无法连接 ${profile.host}: $clean');
     }
   }
 
@@ -443,7 +524,7 @@ class HuaweiHilinkClient implements CpeClient {
   // ===========================================================================
 
   @override
-  Future<RouterTelemetry> fetchTelemetry() async {
+  Future<RouterTelemetry> fetchTelemetry({bool allowRelogin = true}) async {
     if (profile.demoMode) {
       final rng = math.Random();
       final dlMbps = _demoDataOn ? 240.0 + rng.nextDouble() * 180.0 : 0.0;
@@ -508,36 +589,26 @@ class HuaweiHilinkClient implements CpeClient {
       );
     }
 
-    final res = await Future.wait([
-      _getXml('monitoring/status'),
-      _getXml('monitoring/traffic-statistics'),
-      _getXml('monitoring/month_statistics'),
-      _getXml('device/signal'),
-      _getXml('device/information'),
-      _getXml('net/current-plmn'),
-      _getXml('net/net-mode'),
-      _getXml('sms/sms-count'),
-      _getXml('user/history-login'),
-      _getXml('dhcp/settings'),
-    ]);
+    // Strictly sequential polling: Huawei H153-381 drops/scrambles concurrent
+    // connections (>8s stall), whereas sequential calls complete in ~260ms.
+    final statusXml = await _getXml('monitoring/status');
+    final trafficXml = await _getXml('monitoring/traffic-statistics');
+    final signalXml = await _getXml('device/signal');
+    final infoXml = await _getXml('device/information');
 
-    // Auto re-login if session expired (100003)
-    if (xmlErrorCode(res[4]) == '100003') {
+    // Auto re-login once if session expired (100003)
+    if (xmlErrorCode(infoXml) == '100003' && allowRelogin) {
       _loggedIn = false;
       final relog = await login();
-      if (relog.ok) return fetchTelemetry();
+      if (relog.ok) return fetchTelemetry(allowRelogin: false);
     }
 
-    final statusXml = res[0];
-    final trafficXml = res[1];
-    final monthXml = res[2];
-    final signalXml = res[3];
-    final infoXml = res[4];
-    final plmnXml = res[5];
-    final netModeXml = res[6];
-    final smsCountXml = res[7];
-    final histLoginXml = res[8];
-    final dhcpXml = res[9];
+    final monthXml = await _getXmlOptional('monitoring/month_statistics');
+    final plmnXml = await _getXmlOptional('net/current-plmn');
+    final netModeXml = await _getXmlOptional('net/net-mode');
+    final smsCountXml = await _getXmlOptional('sms/sms-count');
+    final histLoginXml = await _getXmlOptional('user/history-login');
+    final dhcpXml = await _getXmlOptional('dhcp/settings');
 
     final workMode = xmlTag(infoXml, 'workmode').toUpperCase();
     final netTypeEx = xmlTag(statusXml, 'CurrentNetworkTypeEx');
@@ -1210,12 +1281,8 @@ class HuaweiHilinkClient implements CpeClient {
       ];
     }
 
-    final res = await Future.wait([
-      _getXml('lan/HostInfo'),
-      _getXml('wlan/host-list'),
-    ]);
-    final lanXml = res[0];
-    final wlanXml = res[1];
+    final lanXml = await _getXmlOptional('lan/HostInfo');
+    final wlanXml = await _getXmlOptional('wlan/host-list');
 
     // Index active WLAN hosts for exact frequency & SSID enrichment
     final wlanByMac = <String, ({String freq, String ssid, String ip})>{};
@@ -1446,15 +1513,13 @@ class HuaweiHilinkClient implements CpeClient {
     if (profile.demoMode) {
       return const FirewallState(upnpEnabled: true, dmzIp: '192.168.8.100');
     }
-    final res = await Future.wait([
-      _getXml('security/upnp'),
-      _getXml('security/dmz'),
-      _getXml('security/nat'),
-      _getXml('security/virtual-servers'),
-    ]);
+    final upnpXml = await _getXmlOptional('security/upnp');
+    final dmzXml = await _getXmlOptional('security/dmz');
+    final natXml = await _getXmlOptional('security/nat');
+    final vsXml = await _getXmlOptional('security/virtual-servers');
     final rules = <PortForwardRule>[];
     int idx = 0;
-    for (final blk in xmlBlocks(res[3], 'Server')) {
+    for (final blk in xmlBlocks(vsXml, 'Server')) {
       rules.add(PortForwardRule(
         index: idx++,
         ipAddress: xmlTag(blk, 'VirtualServerIPAddress'),
@@ -1467,10 +1532,10 @@ class HuaweiHilinkClient implements CpeClient {
     return FirewallState(
       portForwardEnabled: rules.isNotEmpty,
       portForwardRules: rules,
-      dmzEnabled: xmlTag(res[1], 'DmzStatus') == '1',
-      dmzIp: xmlTag(res[1], 'DmzIPAddress'),
-      upnpEnabled: xmlTag(res[0], 'UpnpStatus') == '1',
-      natSymmetric: xmlTag(res[2], 'NATType') == '1',
+      dmzEnabled: xmlTag(dmzXml, 'DmzStatus') == '1',
+      dmzIp: xmlTag(dmzXml, 'DmzIPAddress'),
+      upnpEnabled: xmlTag(upnpXml, 'UpnpStatus') == '1',
+      natSymmetric: xmlTag(natXml, 'NATType') == '1',
     );
   }
 

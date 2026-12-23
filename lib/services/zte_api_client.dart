@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import '../models/router_models.dart';
 import 'cpe_client.dart';
 
@@ -9,9 +12,20 @@ import 'cpe_client.dart';
 /// Implements exact SHA-256 challenge login, MD5 AD write tokens, UCS-2 SMS codec,
 /// complete MC801A1 goform APIs, and j0sp0r/ZTE-MC801-change-DNS advanced controls.
 class ZteApiClient implements CpeClient {
+  static const Duration _requestTimeout = Duration(seconds: 15);
+
+  static http.Client _createDirectHttpClient() {
+    final io = HttpClient()
+      ..findProxy = (_) => 'DIRECT'
+      ..maxConnectionsPerHost = 2
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..idleTimeout = const Duration(seconds: 4);
+    return IOClient(io);
+  }
+
   @override
   RouterProfile profile;
-  final http.Client _http = http.Client();
+  final http.Client _http = _createDirectHttpClient();
 
   String _cookieHeader = '';
   String _waInnerVersion = '';
@@ -168,7 +182,14 @@ class ZteApiClient implements CpeClient {
     };
     final uri = Uri.parse('${profile.baseUrl}/goform/goform_get_cmd_process')
         .replace(queryParameters: query);
-    final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 8));
+    final http.Response res;
+    try {
+      res = await _http.get(uri, headers: _headers).timeout(_requestTimeout);
+    } on TimeoutException {
+      throw Exception(
+        '请求 ${profile.host} ($cmd) 超时 (${_requestTimeout.inSeconds}s)。请确认已连接中兴 CPE Wi-Fi、允许 iOS「本地网络」权限，且代理已绕过 ${profile.host}',
+      );
+    }
     _captureCookies(res);
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode} reading $cmd');
@@ -202,16 +223,23 @@ class ZteApiClient implements CpeClient {
       body['AD'] = await _fetchAdToken();
     }
     final uri = Uri.parse('${profile.baseUrl}/goform/goform_set_cmd_process');
-    final res = await _http
-        .post(
-          uri,
-          headers: {
-            ..._headers,
-            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          },
-          body: body,
-        )
-        .timeout(const Duration(seconds: 10));
+    final http.Response res;
+    try {
+      res = await _http
+          .post(
+            uri,
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            },
+            body: body,
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      throw Exception(
+        '写入 ${profile.host} ($goformId) 超时 (${_requestTimeout.inSeconds}s)。请检查 Wi-Fi 与代理绕过设置',
+      );
+    }
     _captureCookies(res);
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode} writing $goformId');
@@ -260,7 +288,8 @@ class ZteApiClient implements CpeClient {
       }
     } catch (e) {
       _loggedIn = false;
-      return (ok: false, message: '无法连接 ${profile.host}: $e');
+      final clean = e.toString().replaceFirst('Exception: ', '');
+      return (ok: false, message: '无法连接 ${profile.host}: $clean');
     }
   }
 
@@ -286,7 +315,8 @@ class ZteApiClient implements CpeClient {
   static const String _telemetryBatch3 =
       'pm_sensor_mdm,pm_modem_5g,wifi_chip_temp,therm_pa_level,therm_tj_level,model_name,wa_inner_version,cr_version,hardware_version,web_version,imei,imsi,wlan_mac_address,wifi_onoff_state,wifi_access_sta_num,sms_unread_num,night_mode_switch,ant_switch_enable,thermal_control_enable,net_link_detect_enable,user_ip_addr,loginfo';
 
-  Future<RouterTelemetry> fetchTelemetry() async {
+  @override
+  Future<RouterTelemetry> fetchTelemetry({bool allowRelogin = true}) async {
     if (profile.demoMode) {
       final rng = math.Random();
       final dlMbps = _demoDataOn ? 185.0 + rng.nextDouble() * 165.0 : 0.0;
@@ -389,11 +419,11 @@ class ZteApiClient implements CpeClient {
     final cap = results[3];
 
     // Detect silent session expiry (per FIELDS.md)
-    if ((d['loginfo'] ?? '').toString().toLowerCase() != 'ok') {
+    if ((d['loginfo'] ?? '').toString().toLowerCase() != 'ok' && allowRelogin) {
       _loggedIn = false;
       final relogin = await login();
       if (relogin.ok) {
-        return fetchTelemetry();
+        return fetchTelemetry(allowRelogin: false);
       }
     }
 

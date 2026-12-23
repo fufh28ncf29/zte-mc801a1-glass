@@ -75,5 +75,20 @@ void main() {
       expect(svc.lastNDays(7, demoMode: true).length, 7);
       expect(svc.lastNDays(30, demoMode: true).length, 30);
     });
+
+    test('HuaweiHilinkClient & ZteApiClient direct LAN clients work in demo mode', () async {
+      final hw = HuaweiHilinkClient(
+        profile: RouterProfile.defaultProfiles()[0].copyWith(demoMode: true),
+      );
+      final zte = ZteApiClient(
+        profile: RouterProfile.defaultProfiles()[1].copyWith(demoMode: true),
+      );
+      expect((await hw.login()).ok, isTrue);
+      expect((await zte.login()).ok, isTrue);
+      final hwTel = await hw.fetchTelemetry();
+      final zteTel = await zte.fetchTelemetry();
+      expect(hwTel.modelName.contains('H153'), isTrue);
+      expect(zteTel.modelName.contains('MC801A1'), isTrue);
+    });
   });
 }

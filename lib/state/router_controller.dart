@@ -58,6 +58,8 @@ class RouterController extends ChangeNotifier {
 
   Timer? _telemetryTimer;
   Timer? _smsPollTimer;
+  bool _isRefreshingAll = false;
+  bool _isPollingTelemetry = false;
 
   RouterController() {
     api = HuaweiHilinkClient(profile: profiles.first);
@@ -184,6 +186,8 @@ class RouterController extends ChangeNotifier {
   }
 
   Future<({bool ok, String message})> connectAndRefresh() async {
+    _telemetryTimer?.cancel();
+    _smsPollTimer?.cancel();
     connecting = true;
     lastError = null;
     notifyListeners();
@@ -191,7 +195,7 @@ class RouterController extends ChangeNotifier {
     final res = await api.login();
     connecting = false;
     if (!res.ok) {
-      lastError = res.message;
+      lastError = res.message.replaceFirst('Exception: ', '');
       notifyListeners();
       return res;
     }
@@ -215,13 +219,16 @@ class RouterController extends ChangeNotifier {
 
   void _startPolling() {
     _telemetryTimer?.cancel();
-    _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (api.isLoggedIn) refreshTelemetryOnly();
+    final pollSeconds = activeProfile.vendor == CpeVendor.huaweiH153 ? 4 : 3;
+    _telemetryTimer = Timer.periodic(Duration(seconds: pollSeconds), (_) {
+      if (api.isLoggedIn && !_isRefreshingAll && !_isPollingTelemetry && !connecting) {
+        refreshTelemetryOnly();
+      }
     });
 
     _smsPollTimer?.cancel();
     _smsPollTimer = Timer.periodic(Duration(seconds: bridgePollSeconds), (_) {
-      if (api.isLoggedIn && bridgeEnabled) {
+      if (api.isLoggedIn && bridgeEnabled && !_isRefreshingAll && !connecting) {
         pollAndForwardSms();
       }
     });
@@ -320,6 +327,8 @@ class RouterController extends ChangeNotifier {
   }
 
   Future<void> refreshTelemetryOnly() async {
+    if (_isPollingTelemetry) return;
+    _isPollingTelemetry = true;
     try {
       final raw = await api.fetchTelemetry();
       telemetry = _mergeFallbackAudit(raw);
@@ -343,8 +352,10 @@ class RouterController extends ChangeNotifier {
       lastError = null;
       notifyListeners();
     } catch (e) {
-      lastError = e.toString();
+      lastError = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
+    } finally {
+      _isPollingTelemetry = false;
     }
   }
 
@@ -357,42 +368,43 @@ class RouterController extends ChangeNotifier {
   }
 
   Future<void> refreshAll() async {
+    if (_isRefreshingAll) return;
+    _isRefreshingAll = true;
     try {
-      final results = await Future.wait([
-        api.fetchSmsMessages(memStore: smsMemStore).catchError((_) => <SmsMessageItem>[]),
-        api.fetchPhonebook().catchError((_) => <PhonebookContact>[]),
-        api.fetchWifiConfigs().catchError((_) => (
-              wifi24: wifi24,
-              wifi5: wifi5,
-              guest: wifiGuest,
-              bandSteering: bandSteering,
-            )),
-        api.fetchConnectedDevices().catchError((_) => <ConnectedDevice>[]),
-        api.fetchStaticDhcpLeases().catchError((_) => <DhcpStaticLease>[]),
-        api.fetchLanConfig().catchError((_) => lanConfig),
-        api.fetchFirewallState().catchError((_) => firewall),
-      ]);
-      smsMessages = results[0] as List<SmsMessageItem>;
-      contacts = results[1] as List<PhonebookContact>;
-      final wifi = results[2] as ({
-        WifiAccessPointConfig wifi24,
-        WifiAccessPointConfig wifi5,
-        WifiAccessPointConfig guest,
-        bool bandSteering
-      });
+      // Load telemetry FIRST so Dashboard signal, speed & login audit appear in ~0.3s,
+      // then sequentially hydrate sub-modules (prevents concurrent bursts on Huawei H153-381).
+      await refreshTelemetryOnly();
+
+      devices = await api.fetchConnectedDevices().catchError((_) => <ConnectedDevice>[]);
+      telemetry = _mergeFallbackAudit(telemetry);
+      notifyListeners();
+
+      staticDhcpLeases =
+          await api.fetchStaticDhcpLeases().catchError((_) => <DhcpStaticLease>[]);
+      final wifi = await api.fetchWifiConfigs().catchError((_) => (
+            wifi24: wifi24,
+            wifi5: wifi5,
+            guest: wifiGuest,
+            bandSteering: bandSteering,
+          ));
       wifi24 = wifi.wifi24;
       wifi5 = wifi.wifi5;
       wifiGuest = wifi.guest;
       bandSteering = wifi.bandSteering;
-      devices = results[3] as List<ConnectedDevice>;
-      staticDhcpLeases = results[4] as List<DhcpStaticLease>;
-      lanConfig = results[5] as LanConfig;
-      firewall = results[6] as FirewallState;
 
-      await refreshTelemetryOnly();
-    } catch (e) {
-      lastError = e.toString();
+      smsMessages = await api
+          .fetchSmsMessages(memStore: smsMemStore)
+          .catchError((_) => <SmsMessageItem>[]);
+      contacts = await api.fetchPhonebook().catchError((_) => <PhonebookContact>[]);
+      lanConfig = await api.fetchLanConfig().catchError((_) => lanConfig);
+      firewall = await api.fetchFirewallState().catchError((_) => firewall);
+
       notifyListeners();
+    } catch (e) {
+      lastError = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+    } finally {
+      _isRefreshingAll = false;
     }
   }
 
